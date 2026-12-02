@@ -18,7 +18,16 @@ describe.skipIf(!hasChrome)('browser lifecycle', { timeout: 30_000 }, () => {
       })
     ).rejects.toThrow('scraper bug');
     expect(pid).toBeDefined();
-    expect(() => process.kill(pid as number, 0)).toThrow();
+    const alive = () => {
+      try {
+        process.kill(pid as number, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    // Chrome exits shortly after close() returns; give it a few seconds under load.
+    await expect.poll(alive, { timeout: 8_000 }).toBe(false);
   });
 
   it('caps a stuck item and still closes its page', async () => {

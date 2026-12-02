@@ -43,3 +43,25 @@ Prerequisites: `fly auth login`, the `jrc-admin` AWS CLI profile, an Atlas datab
 - `/health` returns 503 when the database is unreachable. The API also exits if it can't reach the
   database at startup, so a bad `DATABASE_URL` shows up as a failed deploy, not a silent outage.
 - Roll back the API: `fly releases -a jrc-api`, then `fly deploy -c fly.api.toml --image <previous image>`.
+
+## Migrate the 2023 catalog (once)
+
+`packages/worker/src/migrate.ts` copies database `justreadcomics` (the 2023 shape) into
+`DATABASE_NAME` (normally `jrc`) in the new shape. It never writes the source, so rollback is
+setting `DATABASE_NAME` back.
+
+The script loads `.env.<NODE_ENV>` like everything else, so `NODE_ENV` picks the database server:
+`NODE_ENV=production` reads `.env.production` (Atlas), anything else `.env.development`.
+
+1. Dry run, which validates every document and prints counts:
+   `npm run build && NODE_ENV=production DATABASE_NAME=jrc npm run migrate -w @justreadcomics/worker`
+2. Write into the empty target: add `-- --write`. Rerunning needs `-- --write --replace`, which
+   swaps in a fresh `volumes` collection and leaves checks and the review queue alone.
+3. Point the API at the new database (`DATABASE_NAME=jrc` in `.env.production`, then
+   `scripts/sync-fly-secrets.sh`) only with an API build that reads `volumes`; earlier builds read
+   the 2023 `comic_series` collection and would find nothing in `jrc`.
+4. Expected counts from the 2026-12-02 dump: 8,175 volumes; 8,195 links, of which 6,218 become
+   publisher pages (Marvel Unlimited and Image), 1,957 hidden DC Universe Infinite leads, 10 hidden
+   Kindle leads, and 10 dropped for having no URL; 1,964 covers kept.
+
+The 2023 links are leads, not availability: readers see a service only after a check confirms it.
