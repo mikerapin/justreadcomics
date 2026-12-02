@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { MulterError } from 'multer';
 import { isDbConnected } from '@justreadcomics/shared-node/dist/db/conn';
+import { jobModel, JobRecord } from '@justreadcomics/shared-node/dist/model/catalog';
 import { logError } from '@justreadcomics/shared-node/dist/util/logger';
 import { authRouter } from './controllers/auth';
 import { reviewRouter } from './controllers/review';
@@ -26,6 +27,33 @@ app.use(express.urlencoded({ limit: '100kb', extended: true }));
 app.get('/health', (req, res) => {
   const up = isDbConnected();
   res.status(up ? 200 : 503).json({ db: up ? 'up' : 'down' });
+});
+
+// For monitoring, not Fly's machine check: 503 when the worker hasn't finished a run in two hours
+// (or never ran), when a source hasn't succeeded in two of its intervals plus an hour, or when a
+// source has been failing for a day. Error details stay in the token-protected failure log.
+app.get('/health/jobs', async (req, res) => {
+  const now = Date.now();
+  const all = await jobModel.find().lean<JobRecord[]>();
+  const runner = all.find((job) => job._id === 'worker-run');
+  const runnerStale = !runner?.lastSuccessAt || now - runner.lastSuccessAt.getTime() > 2 * 3_600_000;
+  const jobs = all
+    .filter((job) => job.intervalHours)
+    .map((job) => {
+      const sinceSuccess = job.lastSuccessAt ? now - job.lastSuccessAt.getTime() : Infinity;
+      return {
+        source: job._id,
+        lastSuccessAt: job.lastSuccessAt?.toISOString(),
+        failing: !!job.lastError,
+        stale:
+          sinceSuccess > (2 * (job.intervalHours as number) + 1) * 3_600_000 ||
+          (!!job.lastError && sinceSuccess > 24 * 3_600_000)
+      };
+    });
+  const healthy = !runnerStale && jobs.length > 0 && !jobs.some((job) => job.stale);
+  res
+    .status(healthy ? 200 : 503)
+    .json({ worker: { lastRunAt: runner?.lastSuccessAt?.toISOString(), stale: runnerStale }, jobs });
 });
 
 app.post(

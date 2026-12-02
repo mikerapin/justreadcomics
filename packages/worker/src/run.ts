@@ -1,0 +1,425 @@
+// One worker run: started hourly by a Fly scheduled machine (or by hand), runs every source that's
+// due, then exits. A database lease keeps two runs from overlapping; a 50-minute budget plus a hard
+// exit at 55 minutes keeps a stuck run from becoming an always-on machine.
+import { pathToFileURL } from 'node:url';
+
+import type { ServiceSlug } from '@justreadcomics/common/dist/catalog.js';
+import { loadConfig } from '@justreadcomics/shared-node/dist/config.js';
+import { connectToServer, disconnectFromServer } from '@justreadcomics/shared-node/dist/db/conn.js';
+import { jobModel, volumeModel } from '@justreadcomics/shared-node/dist/model/catalog.js';
+import type {
+  CheckRecord,
+  JobRecord,
+  VolumeRecord,
+} from '@justreadcomics/shared-node/dist/model/catalog.js';
+import {
+  logError,
+  logFatal,
+  logInfo,
+  logWarn,
+} from '@justreadcomics/shared-node/dist/util/logger.js';
+import type { Browser } from 'puppeteer';
+
+import { closeBrowser, launch } from './browser.js';
+import { failureTypeOf } from './sources/classify.js';
+import { createContext } from './sources/fetch.js';
+import { sources as allSources } from './sources/index.js';
+import { buildIndex, matchEntry } from './sources/match.js';
+import {
+  proposeMatch,
+  recordFailure,
+  recordFound,
+  recordInconclusive,
+  recordMissing,
+  type RunState,
+} from './sources/record.js';
+import {
+  PageChangedError,
+  type CatalogSource,
+  type LookupSource,
+  type Source,
+  type VolumeRef,
+} from './sources/types.js';
+
+const LEASE_MS = 55 * 60_000;
+const BUDGET_MS = 50 * 60_000;
+const REQUESTED_PER_RUN = 50;
+const HOUR = 3_600_000;
+// Due a little early, so Fly's schedule jitter or a slow boot can't push an hourly source to every
+// other hour.
+const DUE_SLACK_MS = 10 * 60_000;
+// A listing this much smaller than the last good one is treated as broken, not as removals.
+const MAX_SHRINK = 0.1;
+// A volume whose lookup failed comes back this much sooner than a full rotation.
+const FAILED_RETRY_BACKDATE_MS = 3 * 24 * HOUR;
+
+class BudgetExhausted extends Error {}
+class SourceUnhealthy extends Error {}
+
+/** Set by SIGTERM or SIGINT (a deploy updating the machine): loops stop at the next item. */
+let stopRequested = false;
+const shouldStop = (deadline: number) => stopRequested || Date.now() > deadline;
+
+const toRef = (volume: VolumeRecord, service: ServiceSlug): VolumeRef => ({
+  id: String(volume._id),
+  title: volume.title,
+  titleKey: volume.titleKey,
+  startYear: volume.startYear,
+  endYear: volume.endYear,
+  publisher: volume.publisher,
+  current: volume.availability?.[service],
+});
+
+const stepOf = (err: unknown): CheckRecord['step'] => {
+  const name = (err as Error)?.name ?? '';
+  const message = String((err as Error)?.message ?? '');
+  if (err instanceof PageChangedError || err instanceof SyntaxError) return 'extract';
+  if (/^Mongo|^Mongoose|ValidationError|CastError|VersionError/.test(name)) return 'write';
+  if (/^robots\.txt/.test(message)) return 'robots';
+  if (/Failed to launch/i.test(message)) return 'launch';
+  return failureTypeOf(err) === 'browser_crash' ? 'render' : 'fetch';
+};
+
+const runCatalog = async (
+  source: CatalogSource,
+  ctx: ReturnType<typeof createContext>,
+  run: RunState,
+  deadline: number,
+  job: JobRecord | null
+) => {
+  const { service } = source;
+  const volumes = (
+    await volumeModel
+      .find(
+        {},
+        {
+          title: 1,
+          titleKey: 1,
+          startYear: 1,
+          endYear: 1,
+          publisher: 1,
+          [`availability.${service}`]: 1,
+        }
+      )
+      .lean<VolumeRecord[]>()
+  ).map(v => toRef(v, service));
+  const index = buildIndex(volumes, source.nativeIdFromUrl);
+  const seen = new Set<string>();
+  const stats = { listed: 0, found: 0, review: 0, missing: 0, duplicates: 0 };
+
+  for await (const entry of source.list(ctx)) {
+    if (shouldStop(deadline))
+      throw new BudgetExhausted(`${service}: stopped mid-listing (budget or shutdown)`);
+    stats.listed += 1;
+    const match = matchEntry(entry, index, source.nativeIdFromUrl);
+    if (match.confident) {
+      for (const volume of match.volumes) {
+        if (seen.has(volume.id)) {
+          stats.duplicates += 1;
+          continue;
+        }
+        seen.add(volume.id);
+        await recordFound(run, service, volume, entry, 0);
+        stats.found += 1;
+      }
+    } else {
+      // The page is the whole catalog listing, so don't save it per entry; the entry is the evidence.
+      await proposeMatch(run, service, match, entry, undefined, entry.title);
+      stats.review += 1;
+    }
+  }
+
+  // A clean listing retires what it leaves out, so first make sure it really is the whole catalog.
+  const previous = Number((job?.stats as { listed?: number } | undefined)?.listed ?? 0);
+  if (previous && stats.listed < previous * (1 - MAX_SHRINK)) {
+    throw new PageChangedError(
+      `Listing shrank from ${previous} to ${stats.listed} series; not treating the difference as removals`
+    );
+  }
+  // A miss counts once per half interval, so a re-run soon after a cut-off run can't double it.
+  const recentMs = (source.intervalHours * HOUR) / 2;
+  for (const volume of volumes) {
+    if (shouldStop(deadline))
+      throw new BudgetExhausted(`${service}: stopped while recording misses`);
+    const current = volume.current;
+    if (!current || current.status === 'removed' || seen.has(volume.id)) continue;
+    if (current.lastCheckedAt && Date.now() - current.lastCheckedAt.getTime() < recentMs) continue;
+    await recordMissing(run, service, volume, current.url, 0);
+    stats.missing += 1;
+  }
+  return stats;
+};
+
+const runLookup = async (
+  source: LookupSource,
+  ctx: ReturnType<typeof createContext>,
+  run: RunState,
+  deadline: number,
+  runStart: Date,
+  handledRequests: Set<string>
+) => {
+  const { service } = source;
+  const projection = {
+    title: 1,
+    titleKey: 1,
+    startYear: 1,
+    endYear: 1,
+    publisher: 1,
+    [`availability.${service}`]: 1,
+    lastChecked: 1,
+  };
+  // Volumes an admin asked to check first, then the ones this service checked longest ago.
+  const requested = await volumeModel
+    .find({ checkRequestedAt: { $lte: runStart } }, projection)
+    .limit(REQUESTED_PER_RUN)
+    .lean<VolumeRecord[]>();
+  const requestedIds = new Set(requested.map(v => String(v._id)));
+  const rotation = await volumeModel
+    .find({ _id: { $nin: requested.map(v => v._id) } }, projection)
+    .sort({ [`lastChecked.${service}`]: 1, _id: 1 })
+    .limit(source.perRun)
+    .lean<VolumeRecord[]>();
+  const stats = { checked: 0, found: 0, review: 0, notFound: 0, inconclusive: 0, failed: 0 };
+  const setLastChecked = (id: string, at: Date) =>
+    volumeModel.updateOne({ _id: id }, { $set: { [`lastChecked.${service}`]: at } });
+
+  for (const record of [...requested, ...rotation]) {
+    if (shouldStop(deadline)) {
+      // Never reached a single volume: that's not a successful run.
+      if (!stats.checked) throw new BudgetExhausted(`${service}: no time left in this run`);
+      break;
+    }
+    const volume = toRef(record, service);
+    const started = Date.now();
+    stats.checked += 1;
+    try {
+      const result = await source.lookup(ctx, volume);
+      const ms = Date.now() - started;
+      if (result.outcome === 'not_found') {
+        await recordMissing(run, service, volume, ctx.last?.url, ms);
+        stats.notFound += 1;
+      } else if (result.outcome === 'inconclusive') {
+        await recordInconclusive(run, service, volume, ctx.last?.url, result.reason, ms);
+        stats.inconclusive += 1;
+      } else if (result.confident) {
+        await recordFound(run, service, volume, result.entry, ms);
+        stats.found += 1;
+      } else {
+        await proposeMatch(
+          run,
+          service,
+          { volume, confident: false, reason: 'ambiguous' },
+          result.entry,
+          ctx.last,
+          result.foundTitle,
+          `volume:${volume.id}:${result.entry.nativeId}`
+        );
+        stats.review += 1;
+      }
+      await setLastChecked(volume.id, new Date());
+      if (requestedIds.has(volume.id)) handledRequests.add(volume.id);
+    } catch (err) {
+      stats.failed += 1;
+      const type = await recordFailure(run, {
+        service,
+        step: stepOf(err),
+        err,
+        volumeId: volume.id,
+        page: ctx.last,
+        ms: Date.now() - started,
+      });
+      // Blocked means stop asking this run; never retry around it.
+      if (type === 'blocked') {
+        logWarn({ service, err }, 'source blocked; stopping it for this run');
+        throw new SourceUnhealthy(`blocked: ${(err as Error)?.message ?? err}`);
+      }
+      // Come back to it sooner than a full rotation, but not at the head of every run.
+      await setLastChecked(volume.id, new Date(Date.now() - FAILED_RETRY_BACKDATE_MS));
+    }
+  }
+  // A source that failed every check didn't succeed, whatever its counts say.
+  if (stats.checked > 0 && stats.failed === stats.checked)
+    throw new SourceUnhealthy(`all ${stats.checked} checks failed`);
+  return stats;
+};
+
+/**
+ * Due when its interval has passed since the last success. After a failure it retries from the
+ * failed run: a full interval after a block, at most a day after anything else.
+ */
+const isDue = (source: Source, job: JobRecord | null, now: number) => {
+  const interval = source.intervalHours * HOUR;
+  if (job?.lastError && job.lastRunAt) {
+    const wait = job.lastError.startsWith('blocked') ? interval : Math.min(interval, 24 * HOUR);
+    return job.lastRunAt.getTime() + wait - DUE_SLACK_MS <= now;
+  }
+  return !job?.lastSuccessAt || job.lastSuccessAt.getTime() + interval - DUE_SLACK_MS <= now;
+};
+
+/** Runs every due source once. Exported for tests; `main` adds the lease, config, and exit. */
+export const runOnce = async (
+  options: { sources?: Source[]; budgetMs?: number; codeVersion?: string } = {}
+) => {
+  const runStart = new Date();
+  const deadline = runStart.getTime() + (options.budgetMs ?? BUDGET_MS);
+  const run: RunState = {
+    codeVersion: options.codeVersion ?? process.env.GIT_SHA ?? 'dev',
+    savedPerSignature: new Map(),
+  };
+  // One browser per run, launched on first use. A failed launch isn't retried on every item, and a
+  // crashed browser is replaced.
+  let browser: Promise<Browser> | undefined;
+  const getBrowser = async () => {
+    if (
+      browser &&
+      !(await browser.then(
+        b => b.connected,
+        () => true
+      ))
+    )
+      browser = undefined;
+    return (browser ??= launch());
+  };
+  const results: Record<string, unknown> = {};
+  // Admin "check now" requests count as answered only when every lookup source that ran handled them.
+  let answered: Set<string> | undefined;
+
+  try {
+    for (const source of options.sources ?? allSources()) {
+      if (stopRequested) break;
+      const job = await jobModel.findById(source.service).lean<JobRecord>();
+      const requested =
+        source.kind === 'lookup' &&
+        (await volumeModel.exists({ checkRequestedAt: { $lte: runStart } }));
+      if (!requested && !isDue(source, job, runStart.getTime())) continue;
+      const ctx = createContext({
+        respectRobots: source.respectRobots,
+        minDelayMs: source.minDelayMs,
+        getBrowser,
+      });
+      let failed = false;
+      let error = '';
+      let stats: unknown;
+      try {
+        if (source.kind === 'catalog') {
+          stats = await runCatalog(source, ctx, run, deadline, job);
+        } else {
+          const handled = new Set<string>();
+          try {
+            stats = await runLookup(source, ctx, run, deadline, runStart, handled);
+          } finally {
+            answered = answered ? new Set([...answered].filter(id => handled.has(id))) : handled;
+          }
+        }
+      } catch (err) {
+        failed = true;
+        error = String((err as Error)?.message || (err as Error)?.name || err);
+        logError({ service: source.service, err }, 'source run failed');
+        if (!(err instanceof BudgetExhausted) && !(err instanceof SourceUnhealthy)) {
+          await recordFailure(run, {
+            service: source.service,
+            step: stepOf(err),
+            err,
+            page: ctx.last,
+          }).catch(recordErr =>
+            logError({ service: source.service, err: recordErr }, 'recording the failure failed')
+          );
+        }
+      }
+      results[source.service] = failed ? { error } : stats;
+      const set: Record<string, unknown> = {
+        lastRunAt: runStart,
+        intervalHours: source.intervalHours,
+      };
+      if (failed) set.lastError = error;
+      else Object.assign(set, { lastSuccessAt: runStart, stats });
+      await jobModel.updateOne(
+        { _id: source.service },
+        failed ? { $set: set } : { $set: set, $unset: { lastError: '' } },
+        { upsert: true }
+      );
+      logInfo(
+        { service: source.service, ...(results[source.service] as object) },
+        'source run finished'
+      );
+    }
+    if (answered?.size) {
+      await volumeModel.updateMany(
+        { _id: { $in: [...answered] }, checkRequestedAt: { $lte: runStart } },
+        { $unset: { checkRequestedAt: '' } }
+      );
+    }
+  } finally {
+    const launched = await browser?.catch(() => undefined);
+    if (launched) await closeBrowser(launched);
+  }
+  return results;
+};
+
+const acquireLease = async () => {
+  const now = new Date();
+  try {
+    await jobModel.findOneAndUpdate(
+      {
+        _id: 'worker-run',
+        $or: [{ leaseUntil: { $exists: false } }, { leaseUntil: { $lt: now } }],
+      },
+      { $set: { leaseUntil: new Date(now.getTime() + LEASE_MS), lastRunAt: now } },
+      { upsert: true }
+    );
+    return true;
+  } catch (err) {
+    // The upsert collides with a lease another run still holds.
+    if ((err as { code?: number }).code === 11000) return false;
+    throw err;
+  }
+};
+
+const main = async () => {
+  // Without somewhere to save failure pages, production would keep none; fail at start instead.
+  // CHECK_ARTIFACTS_DIR (a local folder) stands in for the bucket when testing the image locally.
+  const needsBucket = process.env.NODE_ENV === 'production' && !process.env.CHECK_ARTIFACTS_DIR;
+  loadConfig(['DATABASE_URL', ...(needsBucket ? ['CHECK_ARTIFACTS_BUCKET'] : [])]);
+  process.on('uncaughtException', err => {
+    logFatal(err, 'uncaught exception in worker');
+    process.exit(1);
+  });
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.on(signal, () => {
+      logWarn(`${signal}: finishing the current item, then stopping`);
+      stopRequested = true;
+    });
+  }
+  setTimeout(() => {
+    logFatal('worker run passed 55 minutes; exiting');
+    process.exit(2);
+  }, LEASE_MS).unref();
+
+  await connectToServer();
+  if (!(await acquireLease())) {
+    logInfo('another worker run holds the lease; exiting');
+    await disconnectFromServer();
+    return;
+  }
+  try {
+    await runOnce();
+    await jobModel.updateOne({ _id: 'worker-run' }, { $set: { lastSuccessAt: new Date() } });
+  } finally {
+    await jobModel
+      .updateOne({ _id: 'worker-run' }, { $unset: { leaseUntil: '' } })
+      .catch(err => logError(err, 'releasing the run lease failed; it expires on its own'));
+    await disconnectFromServer().catch(err =>
+      logError(err, 'closing the database connection failed')
+    );
+  }
+};
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().then(
+    () => process.exit(0),
+    err => {
+      logFatal(err, 'worker run failed');
+      process.exit(1);
+    }
+  );
+}

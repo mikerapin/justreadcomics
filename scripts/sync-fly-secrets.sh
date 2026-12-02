@@ -13,16 +13,18 @@ command -v jq >/dev/null || { echo "Install jq first" >&2; exit 1; }
 # Keys each app gets, and the ones it can't start without. NODE_ENV and ports live in fly.*.toml.
 keys_for() {
   case $1 in
-    jrc-api) echo "DATABASE_URL DATABASE_NAME EMAIL PASSWORD_HASH TOKEN_KEY ALLOWED_ORIGINS IMAGE_BASE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_S3_BUCKET_NAME PINO_LOG_LEVEL" ;;
+    jrc-api) echo "DATABASE_URL DATABASE_NAME EMAIL PASSWORD_HASH TOKEN_KEY ALLOWED_ORIGINS IMAGE_BASE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_S3_BUCKET_NAME CHECK_ARTIFACTS_BUCKET FAILURE_LOG_TOKEN_SHA256 PINO_LOG_LEVEL" ;;
+    jrc-worker) echo "DATABASE_URL DATABASE_NAME AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY CHECK_ARTIFACTS_BUCKET GOOGLE_BOOKS_KEY PINO_LOG_LEVEL" ;;
   esac
 }
 required_for() {
   case $1 in
     jrc-api) echo "DATABASE_URL DATABASE_NAME EMAIL PASSWORD_HASH TOKEN_KEY ALLOWED_ORIGINS IMAGE_BASE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_S3_BUCKET_NAME" ;;
+    jrc-worker) echo "DATABASE_URL DATABASE_NAME AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY CHECK_ARTIFACTS_BUCKET" ;;
   esac
 }
 
-for app in jrc-api; do
+for app in jrc-api jrc-worker; do
   # A truncated file must not unset production secrets: check every required key first.
   for key in $(required_for "$app"); do
     grep -Eq "^$key=." "$file" || { echo "$app: $file has no value for $key; nothing changed" >&2; exit 1; }
@@ -37,6 +39,8 @@ for app in jrc-api; do
     # shellcheck disable=SC2086 # one name per word
     fly secrets unset --app "$app" --stage $stale
   fi
-  fly secrets deploy --app "$app"
+  # The worker's scheduled machine isn't managed by Fly Launch; it reads the app's secrets when its
+  # next hourly run starts (unverified: check one run's logs after a change).
+  [[ $app == jrc-worker ]] || fly secrets deploy --app "$app"
   echo "$app: secrets synced"
 done

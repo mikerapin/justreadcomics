@@ -23,7 +23,7 @@ export const launchOptions = (noSandbox = process.env.CHROME_NO_SANDBOX === '1')
 
 // Some container hosts block the user namespaces Chrome's sandbox needs. Rather than fail every
 // run, retry once without it and say so in the log.
-const launch = async () => {
+export const launch = async () => {
   try {
     return await puppeteer.launch(launchOptions());
   } catch (err) {
@@ -33,7 +33,7 @@ const launch = async () => {
   }
 };
 
-const closeBrowser = async (browser: Browser) => {
+export const closeBrowser = async (browser: Browser) => {
   let timer: NodeJS.Timeout | undefined;
   const closed = await Promise.race([
     browser.close().then(

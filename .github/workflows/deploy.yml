@@ -25,7 +25,7 @@ jobs:
       - run: npm test
       # API first: if it fails, the old client keeps talking to the old API.
       - uses: superfly/flyctl-actions/setup-flyctl@98172f70657cb3e15db199af139be99bd3e61200 # master on 2026-10-30
-      - run: flyctl deploy -c fly.api.toml --remote-only
+      - run: flyctl deploy -c fly.api.toml --remote-only --build-arg GIT_SHA=${{ github.sha }}
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       - uses: aws-actions/configure-aws-credentials@v4
@@ -35,3 +35,8 @@ jobs:
       # No --delete: open tabs still load the previous build's lazy chunks.
       - run: aws s3 sync packages/client/dist/ s3://www.justreadcomics.com
       - run: aws cloudfront create-invalidation --distribution-id "${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}" --paths '/*'
+      # Last, so a worker deploy problem never holds back the site.
+      - run: scripts/deploy-worker.sh
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          GIT_SHA: ${{ github.sha }}

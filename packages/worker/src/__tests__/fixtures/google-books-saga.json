@@ -1,0 +1,19 @@
+{
+  "kind": "books#volumes",
+  "totalItems": 2,
+  "items": [
+    {
+      "id": "g1",
+      "volumeInfo": { "title": "Saga Vol. 1" },
+      "saleInfo": {
+        "saleability": "FOR_SALE",
+        "buyLink": "https://play.google.com/store/books/details?id=g1"
+      }
+    },
+    {
+      "id": "g2",
+      "volumeInfo": { "title": "Saga Vol. 2" },
+      "saleInfo": { "saleability": "NOT_FOR_SALE" }
+    }
+  ]
+}

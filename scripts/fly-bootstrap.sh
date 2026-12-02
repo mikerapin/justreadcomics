@@ -10,6 +10,7 @@ ensure_app() {
 }
 
 ensure_app jrc-api
+ensure_app jrc-worker
 fly certs show api.justreadcomics.com --app jrc-api >/dev/null 2>&1 ||
   fly certs add api.justreadcomics.com --app jrc-api
 echo "Add the DNS records above in Route 53 (zone justreadcomics.com), then: fly certs check api.justreadcomics.com -a jrc-api"

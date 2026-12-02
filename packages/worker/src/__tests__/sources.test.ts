@@ -1,0 +1,170 @@
+import { describe, expect, it } from 'vitest';
+
+import { ItemTimeoutError } from '../browser.js';
+import { parseStoreTitle, itemsForVolume } from '../sources/adapters/books.js';
+import { nativeIdFromUrl, titleFromSlug } from '../sources/adapters/dc-universe-infinite.js';
+import { failureTypeOf, signatureOf } from '../sources/classify.js';
+import { buildIndex, matchEntry } from '../sources/match.js';
+import { parseRobots } from '../sources/robots.js';
+import { BlockedError, PageChangedError, type VolumeRef } from '../sources/types.js';
+
+describe('robots.txt', () => {
+  const text = `User-agent: *\nDisallow: /search\nAllow: /search/help\nCrawl-delay: 5\n\nUser-agent: JustReadComicsBot\nDisallow: /private`;
+
+  it('uses our own group when there is one, longest rule winning', () => {
+    const rules = parseRobots(
+      text,
+      'JustReadComicsBot/1.0 (+https://www.justreadcomics.com/about)'
+    );
+    expect(rules.allows('/private/x')).toBe(false);
+    expect(rules.allows('/search')).toBe(true);
+  });
+
+  it('falls back to the * group, with its crawl delay', () => {
+    const rules = parseRobots(text, 'OtherBot');
+    expect(rules.allows('/search?q=x')).toBe(false);
+    expect(rules.allows('/search/help')).toBe(true);
+    expect(rules.crawlDelayMs).toBe(5000);
+  });
+
+  it('understands * and $ wildcards', () => {
+    const rules = parseRobots(
+      'User-agent: *\nDisallow: /*?page=\nDisallow: /*.pdf$',
+      'JustReadComicsBot/1.0'
+    );
+    expect(rules.allows('/series?page=2')).toBe(false);
+    expect(rules.allows('/series')).toBe(true);
+    expect(rules.allows('/a/b.pdf')).toBe(false);
+    expect(rules.allows('/a/b.pdf?x=1')).toBe(true);
+  });
+
+  it("doesn't let a group named after part of our name claim us", () => {
+    expect(parseRobots('User-agent: bot\nDisallow: /', 'JustReadComicsBot/1.0').allows('/x')).toBe(
+      true
+    );
+  });
+
+  it('allows everything with no file', () => {
+    expect(parseRobots('', 'x').allows('/anything')).toBe(true);
+  });
+});
+
+describe('failure classification', () => {
+  it('sorts errors into the log types', () => {
+    expect(failureTypeOf(new BlockedError('403'))).toBe('blocked');
+    expect(failureTypeOf(new PageChangedError('no list'))).toBe('page_changed');
+    expect(failureTypeOf(new ItemTimeoutError(60000))).toBe('timeout');
+    expect(failureTypeOf(Object.assign(new Error('x'), { name: 'TimeoutError' }))).toBe('timeout');
+    expect(failureTypeOf(new Error('Protocol error (Runtime.callFunctionOn): Target closed'))).toBe(
+      'browser_crash'
+    );
+    expect(failureTypeOf(new Error('Waiting for selector `.issues` failed'))).toBe(
+      'missing_element'
+    );
+  });
+
+  it('groups the same failure on different pages under one signature', () => {
+    const a = signatureOf(
+      'dc-universe-infinite',
+      'fetch',
+      'http_error',
+      'HTTP 500 from https://x.example/series/aaaaaaaa-0000-4000-8000-000000000001'
+    );
+    const b = signatureOf(
+      'dc-universe-infinite',
+      'fetch',
+      'http_error',
+      'HTTP 502 from https://x.example/series/bbbbbbbb-0000-4000-8000-000000000002'
+    );
+    expect(a).toBe(b);
+    expect(signatureOf('apple-books', 'fetch', 'http_error', 'HTTP 500')).not.toBe(a);
+  });
+});
+
+describe('matching', () => {
+  const vol = (
+    id: string,
+    titleKey: string,
+    startYear?: number,
+    current?: VolumeRef['current']
+  ): VolumeRef => ({ id, title: titleKey, titleKey, startYear, current });
+  const index = buildIndex(
+    [
+      vol('b2011', 'batman', 2011, {
+        url: 'https://dc.example/comics/series/batman/aaaaaaaa-0000-4000-8000-000000000001',
+      } as VolumeRef['current']),
+      vol('b2016', 'batman', 2016),
+      vol('b2016dup', 'batman', 2016),
+      vol('saga', 'saga'),
+    ],
+    nativeIdFromUrl
+  );
+
+  it('trusts the service ID first', () => {
+    expect(
+      matchEntry(
+        { nativeId: 'aaaaaaaa-0000-4000-8000-000000000001', url: 'u', title: 'whatever' },
+        index
+      )
+    ).toMatchObject({ confident: true, reason: 'native-id' });
+  });
+
+  it('is confident only with one title-and-year match', () => {
+    expect(matchEntry({ nativeId: 'n1', url: 'u', title: 'Batman (2011)' }, index)).toMatchObject({
+      confident: true,
+      reason: 'title-year',
+    });
+    expect(matchEntry({ nativeId: 'n2', url: 'u', title: 'Batman (2016)' }, index)).toMatchObject({
+      confident: false,
+      reason: 'ambiguous',
+    });
+    expect(matchEntry({ nativeId: 'n3', url: 'u', title: 'Batman (1989)' }, index)).toMatchObject({
+      confident: false,
+      reason: 'year-mismatch',
+    });
+    expect(matchEntry({ nativeId: 'n4', url: 'u', title: 'Saga' }, index)).toMatchObject({
+      confident: true,
+      reason: 'only-volume',
+    });
+    expect(matchEntry({ nativeId: 'n5', url: 'u', title: 'Nope' }, index)).toMatchObject({
+      confident: false,
+      reason: 'no-title-match',
+    });
+  });
+});
+
+describe('store titles', () => {
+  it.each([
+    ['Batman (2011-2016) #12', { title: 'Batman', startYear: 2011, endYear: 2016, issue: 12 }],
+    ['Saga Vol. 1: Chapter One', { title: 'Saga', issue: undefined }],
+    ['Saga #54', { title: 'Saga', issue: 54 }],
+  ])('parses %s', (name, expected) => {
+    expect(parseStoreTitle(name)).toMatchObject(expected);
+  });
+
+  it('matches items to a volume and knows when the year confirms it', () => {
+    const batman2011 = { id: '1', title: 'Batman', titleKey: 'batman', startYear: 2011 };
+    const items = ['Batman (2011-2016) #1', 'Batman (2016-) #1', 'Batman Beyond #1'];
+    expect(itemsForVolume(items, n => n, batman2011)).toEqual({
+      matched: ['Batman (2011-2016) #1'],
+      confident: true,
+    });
+  });
+
+  it('never confidently matches a title only after dropping its subtitle', () => {
+    const batman = { id: '1', title: 'Batman', titleKey: 'batman' };
+    expect(itemsForVolume(['Batman: Year One #1'], n => n, batman)).toEqual({
+      matched: ['Batman: Year One #1'],
+      confident: false,
+    });
+    const yearOne = { id: '2', title: 'Batman: Year One', titleKey: 'batmanyearone' };
+    expect(itemsForVolume(['Batman: Year One #1'], n => n, yearOne)).toMatchObject({
+      confident: true,
+    });
+  });
+
+  it('reads DC slugs as titles with years', () => {
+    expect(titleFromSlug('aquaman-2011-2016')).toBe('aquaman (2011 - 2016)');
+    expect(titleFromSlug('bat-lash')).toBe('bat lash');
+  });
+});

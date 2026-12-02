@@ -7,7 +7,6 @@ COPY package.json package-lock.json .npmrc nx.json tsconfig.json ./
 COPY packages/common/package.json packages/common/
 COPY packages/shared-node/package.json packages/shared-node/
 COPY packages/server/package.json packages/server/
-COPY packages/scraper/package.json packages/scraper/
 COPY packages/client/package.json packages/client/
 COPY packages/worker/package.json packages/worker/
 RUN npm ci --prefer-offline=false
@@ -25,7 +24,8 @@ RUN npm ci --prefer-offline=false --omit=dev \
   -w @justreadcomics/common -w @justreadcomics/shared-node -w @justreadcomics/server
 
 FROM node:22-slim AS api
-ENV NODE_ENV=production SERVER_PORT=8080
+ARG GIT_SHA=dev
+ENV NODE_ENV=production SERVER_PORT=8080 GIT_SHA=$GIT_SHA
 WORKDIR /app
 COPY --from=api-deps /app ./
 COPY --from=build /app/packages/common/dist packages/common/dist
@@ -46,7 +46,8 @@ RUN npm ci --prefer-offline=false --omit=dev \
   -w @justreadcomics/common -w @justreadcomics/shared-node -w @justreadcomics/worker
 
 FROM node:22-slim AS worker
-ENV NODE_ENV=production PUPPETEER_CACHE_DIR=/app/.cache/puppeteer
+ARG GIT_SHA=dev
+ENV NODE_ENV=production PUPPETEER_CACHE_DIR=/app/.cache/puppeteer GIT_SHA=$GIT_SHA
 WORKDIR /app
 COPY --from=worker-deps /app ./
 # .npmrc's ignore-scripts skips Puppeteer's download, so install the exact chrome-headless-shell
@@ -62,4 +63,5 @@ COPY --from=build /app/packages/common/dist packages/common/dist
 COPY --from=build /app/packages/shared-node/dist packages/shared-node/dist
 COPY --from=build /app/packages/worker/dist packages/worker/dist
 USER node
-CMD ["node", "packages/worker/dist/launch-check.js"]
+# One batch run, then exit. The scheduled machine starts it hourly.
+CMD ["node", "packages/worker/dist/run.js"]

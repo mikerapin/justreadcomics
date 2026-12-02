@@ -15,5 +15,16 @@ services:
     ports: ['127.0.0.1:8090:8080']
     depends_on: [mongo]
 
+  # One batch run: `docker compose run --rm worker`. Build it for linux/amd64 (Chrome's only Linux build).
+  worker:
+    build: { context: ., target: worker }
+    platform: linux/amd64
+    profiles: [worker]
+    env_file: [.env.development]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: mongodb://mongo:27017
+    depends_on: [mongo]
+
 volumes:
   mongo:

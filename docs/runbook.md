@@ -28,7 +28,9 @@ Prerequisites: `fly auth login`, the `jrc-admin` AWS CLI profile, an Atlas datab
 
 1. Fly apps and certificate: `scripts/fly-bootstrap.sh`. Add the DNS records it prints in Route 53.
 2. Secrets: `scripts/sync-fly-secrets.sh`.
-3. Deploy: `fly deploy -c fly.api.toml`. Fly waits for `/health` to pass.
+3. Deploy: `fly deploy -c fly.api.toml` (Fly waits for `/health` to pass), then
+   `scripts/deploy-worker.sh`, which builds the worker image and creates or updates its hourly
+   scheduled machine.
 4. Check: `https://api.justreadcomics.com/health` returns `{"db":"up"}`.
 5. Continuous deploys: in GitHub, set the repository variables `DEPLOY_ENABLED=true`,
    `AWS_DEPLOY_ROLE_ARN`, and `CLOUDFRONT_DISTRIBUTION_ID`, and the secret `FLY_API_TOKEN`
@@ -37,6 +39,25 @@ Prerequisites: `fly auth login`, the `jrc-admin` AWS CLI profile, an Atlas datab
 6. App upload credentials: an IAM user with `infra/aws/app-uploads-policy.json`, after replacing
    `REPLACE_WITH_AWS_S3_BUCKET_NAME` with the bucket `IMAGE_BASE_URL` serves. Its keys go in
    `.env.production`.
+
+## The worker
+
+`packages/worker` collects availability. Each run (hourly, on a Fly scheduled machine) does every
+source that's due, writes one `checks` row per attempt, and exits within 55 minutes.
+
+- Sources live in `packages/worker/src/sources/`: catalog sources list a service's whole catalog
+  (the DC sitemap) and lookup sources search one volume at a time (Apple Books, Google Play
+  Books). Availability changes only after a clean check; a failed check never edits it.
+- Uncertain matches go to the admin review queue instead of the site.
+- Run once locally: `docker compose --profile worker run --rm worker`. Run once in production:
+  `fly machine start <id> -a jrc-worker` (`fly machine list -a jrc-worker` shows the ID).
+- `https://api.justreadcomics.com/health/jobs` returns 503 when a source hasn't succeeded in two of
+  its intervals plus an hour, with each source's last error.
+- Every request identifies itself as `JustReadComicsBot` with a link to the site, honors
+  robots.txt Crawl-delay, and paces itself per host. A source can opt out of robots.txt Disallow
+  rules with `respectRobots: false` (the API sources do). Blocks are recorded, never worked
+  around.
+- Costs: `docs/costs.md`.
 
 ## When something's down
 

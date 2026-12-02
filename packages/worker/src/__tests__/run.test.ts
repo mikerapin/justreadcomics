@@ -1,0 +1,441 @@
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import {
+  checkModel,
+  jobModel,
+  reviewItemModel,
+  volumeModel,
+} from '@justreadcomics/shared-node/dist/model/catalog.js';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import mongoose, { Types } from 'mongoose';
+import puppeteer from 'puppeteer';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { runOnce } from '../run.js';
+import { appleBooks } from '../sources/adapters/apple-books.js';
+import { dcUniverseInfinite } from '../sources/adapters/dc-universe-infinite.js';
+import { googlePlayBooks } from '../sources/adapters/google-play-books.js';
+import type { LookupSource } from '../sources/types.js';
+
+// The whole run loop against a throwaway database and a local server playing each site.
+const fixture = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures', name), 'utf8');
+const hasChrome = existsSync(await puppeteer.executablePath({ headless: 'shell' }));
+
+let server: Server;
+let base = '';
+let mongo: MongoMemoryServer;
+const routes = new Map<
+  string,
+  (req: import('node:http').IncomingMessage) => { status: number; type: string; body: string }
+>();
+const ok =
+  (body: string, type = 'text/html') =>
+  () => ({ status: 200, type, body });
+
+const ids = {
+  batman2011: new Types.ObjectId(),
+  batman2016: new Types.ObjectId(),
+  aquaman: new Types.ObjectId(),
+  saga: new Types.ObjectId(),
+  dropped: new Types.ObjectId(),
+  lead: new Types.ObjectId(),
+};
+const dc = (uuid: string, status: string) => ({
+  status,
+  terms: ['subscription'],
+  coverage: 'unknown',
+  url: `https://www.dcuniverseinfinite.com/comics/series/x/${uuid}`,
+  source: status === 'unverified' ? 'legacy-2023' : 'check',
+  firstSeenAt: new Date('2023-10-01'),
+  missedChecks: 0,
+});
+
+const seed = () =>
+  volumeModel.insertMany([
+    // Known by its DC UUID (a 2023 lead): the sitemap confirms it.
+    {
+      _id: ids.batman2011,
+      title: 'BATMAN',
+      titleKey: 'batman',
+      slug: 'batman-2011',
+      startYear: 2011,
+      searchText: 'batman',
+      availability: {
+        'dc-universe-infinite': dc('aaaaaaaa-0000-4000-8000-000000000001', 'unverified'),
+      },
+    },
+    // Not linked yet: matched by title and year.
+    {
+      _id: ids.batman2016,
+      title: 'BATMAN',
+      titleKey: 'batman',
+      slug: 'batman-2016',
+      startYear: 2016,
+      searchText: 'batman',
+      availability: {},
+    },
+    {
+      _id: ids.aquaman,
+      title: 'AQUAMAN',
+      titleKey: 'aquaman',
+      slug: 'aquaman-2011',
+      startYear: 2011,
+      searchText: 'aquaman',
+      availability: {},
+    },
+    {
+      _id: ids.saga,
+      title: 'Saga',
+      titleKey: 'saga',
+      slug: 'saga-2012',
+      startYear: 2012,
+      searchText: 'saga',
+      availability: {},
+    },
+    // Listed before, missing from the sitemap now: one miss, still listed.
+    {
+      _id: ids.dropped,
+      title: 'Gone',
+      titleKey: 'gone',
+      slug: 'gone',
+      searchText: 'gone',
+      availability: {
+        'dc-universe-infinite': dc('aaaaaaaa-0000-4000-8000-0000000000ff', 'listed'),
+      },
+    },
+    // A 2023 lead the sitemap doesn't list: retired.
+    {
+      _id: ids.lead,
+      title: 'Old Lead',
+      titleKey: 'oldlead',
+      slug: 'old-lead',
+      searchText: 'old lead',
+      availability: {
+        'dc-universe-infinite': dc('aaaaaaaa-0000-4000-8000-0000000000ee', 'unverified'),
+      },
+    },
+  ]);
+
+const fast = <T extends object>(source: T) => ({ ...source, minDelayMs: 0 });
+
+beforeAll(async () => {
+  mongo = await MongoMemoryServer.create();
+  await mongoose.connect(mongo.getUri(), { dbName: 'worker-test' });
+  server = createServer((req, res) => {
+    const route = routes.get(new URL(req.url ?? '/', 'http://x').pathname);
+    const { status, type, body } = route
+      ? route(req)
+      : { status: 404, type: 'text/plain', body: 'not found' };
+    res.writeHead(status, { 'content-type': type }).end(body.replaceAll('BASE', base));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
+  process.env.CHECK_ARTIFACTS_DIR = mkdtempSync(join(tmpdir(), 'jrc-artifacts-'));
+});
+afterAll(async () => {
+  await mongoose.disconnect();
+  await mongo.stop();
+  server.close();
+});
+beforeEach(async () => {
+  await Promise.all([
+    volumeModel.deleteMany({}),
+    checkModel.deleteMany({}),
+    reviewItemModel.deleteMany({}),
+    jobModel.deleteMany({}),
+  ]);
+  routes.clear();
+  routes.set('/robots.txt', ok('User-agent: *\nDisallow: /private/\n', 'text/plain'));
+  routes.set('/sitemap.xml', ok(fixture('dcui-sitemap-index.xml'), 'application/xml'));
+  routes.set(
+    '/sitemap-comicseries-1.xml',
+    ok(fixture('dcui-comicseries-1.xml'), 'application/xml')
+  );
+  await seed();
+});
+
+const entry = async (id: Types.ObjectId, service = 'dc-universe-infinite') =>
+  (await volumeModel.findById(id).lean())?.availability?.[service as 'dc-universe-infinite'];
+
+describe('catalog run (DC sitemap)', () => {
+  it('confirms, links, queues, and retires entries from one clean listing', async () => {
+    const results = await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    expect(results['dc-universe-infinite']).toEqual({
+      listed: 4,
+      found: 3,
+      review: 1,
+      missing: 2,
+      duplicates: 0,
+    });
+
+    expect(await entry(ids.batman2011)).toMatchObject({
+      status: 'listed',
+      source: 'check',
+      missedChecks: 0,
+    });
+    expect(await entry(ids.batman2016)).toMatchObject({
+      status: 'listed',
+      nativeId: 'aaaaaaaa-0000-4000-8000-000000000002',
+    });
+    expect(await entry(ids.aquaman)).toMatchObject({ status: 'listed' });
+    expect(await entry(ids.dropped)).toMatchObject({ status: 'listed', missedChecks: 1 });
+    expect(await entry(ids.lead)).toMatchObject({ status: 'removed' });
+    expect(await reviewItemModel.findOne().lean()).toMatchObject({
+      kind: 'new_match',
+      proposed: { nativeId: 'aaaaaaaa-0000-4000-8000-000000000004', reason: 'no-title-match' },
+    });
+    expect(await jobModel.findById('dc-universe-infinite').lean()).toMatchObject({
+      intervalHours: 168,
+      lastSuccessAt: expect.any(Date),
+    });
+  });
+
+  it('runs a source only when due', async () => {
+    await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    expect(await runOnce({ sources: [fast(dcUniverseInfinite(base))] })).toEqual({});
+  });
+
+  it('logs a changed page with its HTML and leaves availability alone', async () => {
+    routes.set(
+      '/sitemap-comicseries-1.xml',
+      ok('<html><body>We moved things around</body></html>')
+    );
+    const results = await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    expect(results['dc-universe-infinite']).toMatchObject({
+      error: expect.stringMatching(/No series URLs/),
+    });
+    const check = await checkModel.findOne({ outcome: 'failed' }).lean();
+    expect(check).toMatchObject({
+      failureType: 'page_changed',
+      step: 'extract',
+      signature: expect.stringMatching(/^[0-9a-f]{12}$/),
+    });
+    expect(
+      readdirSync(join(process.env.CHECK_ARTIFACTS_DIR as string, 'checks'), {
+        recursive: true,
+      }).join()
+    ).toMatch(/\.html\.gz/);
+    expect(await entry(ids.lead)).toMatchObject({ status: 'unverified' });
+    expect((await jobModel.findById('dc-universe-infinite').lean())?.lastSuccessAt).toBeUndefined();
+  });
+});
+
+describe('catalog safety', () => {
+  it('retires nothing when one sub-sitemap comes back without series', async () => {
+    routes.set(
+      '/sitemap.xml',
+      ok(
+        fixture('dcui-sitemap-index.xml').replace(
+          'sitemap-videos-1.xml',
+          'sitemap-comicseries-2.xml'
+        ),
+        'application/xml'
+      )
+    );
+    routes.set(
+      '/sitemap-comicseries-2.xml',
+      ok('<?xml version="1.0"?><urlset/>', 'application/xml')
+    );
+    const results = await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    expect(results['dc-universe-infinite']).toMatchObject({
+      error: expect.stringMatching(/No series URLs in .*comicseries-2/),
+    });
+    expect(await entry(ids.lead)).toMatchObject({ status: 'unverified' });
+    expect(await entry(ids.dropped)).toMatchObject({ status: 'listed', missedChecks: 0 });
+  });
+
+  it('treats a listing far smaller than the last good one as broken', async () => {
+    await jobModel.create({
+      _id: 'dc-universe-infinite',
+      intervalHours: 168,
+      stats: { listed: 100 },
+    });
+    const results = await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    expect(results['dc-universe-infinite']).toMatchObject({
+      error: expect.stringMatching(/shrank from 100 to 4/),
+    });
+    expect(await entry(ids.lead)).toMatchObject({ status: 'unverified' });
+  });
+
+  it('waits a full interval after a block, at most a day after other failures', async () => {
+    const hourAgo = new Date(Date.now() - 3_600_000);
+    await jobModel.create({
+      _id: 'dc-universe-infinite',
+      intervalHours: 168,
+      lastRunAt: hourAgo,
+      lastError: 'blocked: HTTP 403',
+    });
+    expect(await runOnce({ sources: [fast(dcUniverseInfinite(base))] })).toEqual({});
+    await jobModel.updateOne(
+      { _id: 'dc-universe-infinite' },
+      { $set: { lastError: 'HTTP 500', lastRunAt: new Date(Date.now() - 25 * 3_600_000) } }
+    );
+    expect(await runOnce({ sources: [fast(dcUniverseInfinite(base))] })).toHaveProperty(
+      'dc-universe-infinite'
+    );
+  });
+});
+
+describe('lookup run (Apple Books)', () => {
+  it('finds the volume, counts issues, and remembers when each volume was checked', async () => {
+    routes.set('/search', ok(fixture('itunes-search-saga.json'), 'application/json'));
+    await volumeModel.updateOne(
+      { _id: ids.saga },
+      { $set: { checkRequestedAt: new Date(Date.now() - 1000) } }
+    );
+    const results = await runOnce({ sources: [{ ...fast(appleBooks(base)), perRun: 2 }] });
+    expect(results['apple-books']).toMatchObject({ checked: 3 });
+    // No year on Apple's side and a year on ours: a match, but one Mike reviews.
+    const item = await reviewItemModel.findOne({ service: 'apple-books' }).lean();
+    expect(item?.proposed).toMatchObject({
+      listing: {
+        url: 'https://books.apple.com/us/book/saga-1/id1001',
+        issuesAvailable: 2,
+        terms: ['purchase'],
+      },
+    });
+    expect((await volumeModel.findById(ids.saga).lean())?.checkRequestedAt).toBeUndefined();
+    expect(await volumeModel.countDocuments({ 'lastChecked.apple-books': { $exists: true } })).toBe(
+      3
+    );
+  });
+
+  it('stops a blocked source for the run instead of retrying', async () => {
+    routes.set('/search', () => ({ status: 403, type: 'text/html', body: 'Forbidden' }));
+    await volumeModel.updateOne(
+      { _id: ids.saga },
+      { $set: { checkRequestedAt: new Date(Date.now() - 1000) } }
+    );
+    const results = await runOnce({ sources: [{ ...fast(appleBooks(base)), perRun: 5 }] });
+    // A blocked run is a failed run: /health/jobs sees it, and nothing moves in the rotation.
+    expect(results['apple-books']).toMatchObject({ error: expect.stringMatching(/^blocked/) });
+    expect(await checkModel.countDocuments({ service: 'apple-books' })).toBe(1);
+    expect(await checkModel.findOne({ service: 'apple-books' }).lean()).toMatchObject({
+      failureType: 'blocked',
+      step: 'fetch',
+    });
+    expect((await jobModel.findById('apple-books').lean())?.lastSuccessAt).toBeUndefined();
+    expect(await volumeModel.countDocuments({ 'lastChecked.apple-books': { $exists: true } })).toBe(
+      0
+    );
+    // The admin's request is still waiting for a run that can answer it.
+    expect((await volumeModel.findById(ids.saga).lean())?.checkRequestedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe('lookup safety', () => {
+  it('leaves a listing alone when a capped result list cannot settle it', async () => {
+    const capped = {
+      resultCount: 200,
+      results: Array.from({ length: 200 }, (_, i) => ({
+        trackId: i,
+        trackName: `Batman Beyond #${i}`,
+        trackViewUrl: 'https://x',
+        genres: ['Comics & Graphic Novels'],
+      })),
+    };
+    routes.set('/search', ok(JSON.stringify(capped), 'application/json'));
+    await volumeModel.updateMany(
+      { _id: { $ne: ids.batman2016 } },
+      { $set: { 'lastChecked.apple-books': new Date() } }
+    );
+    await volumeModel.updateOne(
+      { _id: ids.batman2016 },
+      {
+        $set: {
+          'availability.apple-books': {
+            ...dc('x', 'listed'),
+            url: 'https://books.apple.com/x',
+            missedChecks: 1,
+          },
+        },
+      }
+    );
+    const results = await runOnce({ sources: [{ ...fast(appleBooks(base)), perRun: 1 }] });
+    expect(results['apple-books']).toMatchObject({ inconclusive: 1 });
+    expect(await entry(ids.batman2016, 'apple-books')).toMatchObject({
+      status: 'listed',
+      missedChecks: 1,
+    });
+    expect(await checkModel.findOne({ service: 'apple-books' }).lean()).toMatchObject({
+      outcome: 'skipped',
+    });
+  });
+
+  it('sends the Google key as a header, never in the URL', async () => {
+    process.env.GOOGLE_BOOKS_KEY = 'secret-key';
+    let seen: { url?: string; key?: string } = {};
+    routes.set('/books/v1/volumes', req => {
+      seen = { url: req.url, key: String(req.headers['x-goog-api-key']) };
+      return { status: 200, type: 'application/json', body: fixture('google-books-saga.json') };
+    });
+    try {
+      await runOnce({ sources: [{ ...fast(googlePlayBooks(base)), perRun: 1 }] });
+    } finally {
+      delete process.env.GOOGLE_BOOKS_KEY;
+    }
+    expect(seen.key).toBe('secret-key');
+    expect(seen.url).not.toContain('secret-key');
+    expect(JSON.stringify(await checkModel.find().lean())).not.toContain('secret-key');
+  });
+});
+
+describe('review proposals', () => {
+  it("doesn't re-propose a listing Mike rejected", async () => {
+    await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    const item = await reviewItemModel.findOne().lean();
+    await reviewItemModel.updateOne(
+      { _id: item?._id },
+      { $set: { status: 'rejected', reviewedAt: new Date(), rejectReason: 'not a comic' } }
+    );
+    await jobModel.deleteMany({});
+    await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    expect(await reviewItemModel.countDocuments()).toBe(1);
+  });
+
+  it('saves no page for a catalog proposal (the page is the whole listing)', async () => {
+    await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    expect(await checkModel.findOne({ step: 'match' }).lean()).toMatchObject({ outcome: 'found' });
+    expect((await checkModel.findOne({ step: 'match' }).lean())?.artifacts).toBeUndefined();
+  });
+});
+
+describe.skipIf(!hasChrome)('browser path', { timeout: 60_000 }, () => {
+  it('renders a JavaScript-built page and extracts from it', async () => {
+    routes.set('/series', ok(fixture('js-rendered.html')));
+    const rendered: LookupSource = {
+      kind: 'lookup',
+      service: 'webtoon',
+      intervalHours: 1,
+      respectRobots: true,
+      minDelayMs: 0,
+      perRun: 1,
+      async lookup(ctx, volume) {
+        const page = await ctx.renderPage(`${base}/series`, p => p.waitForSelector('#series li'));
+        const [, id, issues, title] =
+          page.body.match(/data-id="([^"]+)" data-issues="(\d+)">([^<]+)</) ?? [];
+        if (title !== `${volume.title} (${volume.startYear})`) return { outcome: 'not_found' };
+        return {
+          outcome: 'found',
+          confident: true,
+          entry: { nativeId: id, url: page.url, issuesAvailable: Number(issues) },
+        };
+      },
+    };
+    await volumeModel.updateMany(
+      { _id: { $ne: ids.saga } },
+      { $set: { 'lastChecked.webtoon': new Date() } }
+    );
+    const results = await runOnce({ sources: [rendered] });
+    expect(results.webtoon).toMatchObject({ found: 1 });
+    expect(await entry(ids.saga, 'webtoon')).toMatchObject({
+      status: 'listed',
+      issuesAvailable: 7,
+      terms: ['free'],
+    });
+  });
+});

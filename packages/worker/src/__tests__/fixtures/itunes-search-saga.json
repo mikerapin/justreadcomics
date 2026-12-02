@@ -1,0 +1,37 @@
+{
+  "resultCount": 4,
+  "results": [
+    {
+      "kind": "ebook",
+      "trackId": 1001,
+      "trackName": "Saga #1",
+      "trackViewUrl": "https://books.apple.com/us/book/saga-1/id1001",
+      "genres": ["Comics & Graphic Novels", "Books"],
+      "price": 3.99
+    },
+    {
+      "kind": "ebook",
+      "trackId": 1002,
+      "trackName": "Saga #2",
+      "trackViewUrl": "https://books.apple.com/us/book/saga-2/id1002",
+      "genres": ["Comics & Graphic Novels", "Books"],
+      "price": 3.99
+    },
+    {
+      "kind": "ebook",
+      "trackId": 1003,
+      "trackName": "Saga Vol. 1",
+      "trackViewUrl": "https://books.apple.com/us/book/saga-vol-1/id1003",
+      "genres": ["Comics & Graphic Novels", "Books"],
+      "price": 9.99
+    },
+    {
+      "kind": "ebook",
+      "trackId": 2001,
+      "trackName": "Saga of the Swamp Thing",
+      "trackViewUrl": "https://books.apple.com/us/book/x/id2001",
+      "genres": ["Fiction & Literature"],
+      "price": 4.99
+    }
+  ]
+}

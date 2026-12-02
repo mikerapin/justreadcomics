@@ -1,0 +1,124 @@
+import type { ServiceSlug, Terms } from '@justreadcomics/common/dist/catalog.js';
+import type {
+  AvailabilityRecord,
+  FailureType,
+} from '@justreadcomics/shared-node/dist/model/catalog.js';
+import type { Page } from 'puppeteer';
+
+/** One series as a service lists it. */
+export interface CatalogEntry {
+  nativeId: string;
+  url: string;
+  title?: string;
+  startYear?: number;
+  publisher?: string;
+  terms?: Terms[];
+  issuesAvailable?: number;
+  issuesTotal?: number;
+}
+
+/** What a volume looks like to an adapter. */
+export interface VolumeRef {
+  id: string;
+  title: string;
+  titleKey: string;
+  startYear?: number;
+  endYear?: number;
+  publisher?: string;
+  /** This service's current entry, if any. */
+  current?: AvailabilityRecord;
+}
+
+export interface FetchedPage {
+  url: string;
+  status: number;
+  body: string;
+  contentType: string;
+}
+
+/** The last page a source fetched or rendered, kept so a failure can save what the source saw. */
+export interface LastPage {
+  url: string;
+  body?: string;
+  screenshot?: Uint8Array;
+}
+
+export interface SourceContext {
+  last?: LastPage;
+  /**
+   * Plain HTTP GET with timeouts, per-host pacing, robots.txt, and an honest User-Agent. Put
+   * credentials in `headers`, never the URL: URLs end up in the failure log.
+   */
+  fetchPage(url: string, headers?: Record<string, string>): Promise<FetchedPage>;
+  /** Renders a page in headless Chrome and returns its HTML; for sites that build pages in JavaScript. */
+  renderPage(url: string, waitFor: (page: Page) => Promise<unknown>): Promise<FetchedPage>;
+}
+
+/**
+ * A catalog source lists everything the service carries (a sitemap, an index), and the run
+ * matches each entry to a volume. A listing that completes cleanly also tells us what's gone.
+ */
+export interface CatalogSource {
+  kind: 'catalog';
+  service: ServiceSlug;
+  /** Hours between full runs. */
+  intervalHours: number;
+  /** Honor robots.txt Disallow rules (Crawl-delay is always honored). */
+  respectRobots: boolean;
+  /** Minimum gap between requests to the source's host; defaults to 2 s. */
+  minDelayMs?: number;
+  /** The service's stable ID inside one of its URLs, to match stored links. */
+  nativeIdFromUrl?: (url: string) => string | undefined;
+  list(ctx: SourceContext): AsyncIterable<CatalogEntry>;
+}
+
+/**
+ * A lookup source answers "does the service carry this volume?" one volume at a time (a search
+ * API). Each run checks the volumes it checked longest ago, up to `perRun`.
+ */
+export interface LookupSource {
+  kind: 'lookup';
+  service: ServiceSlug;
+  intervalHours: number;
+  respectRobots: boolean;
+  minDelayMs?: number;
+  perRun: number;
+  lookup(ctx: SourceContext, volume: VolumeRef): Promise<LookupResult>;
+}
+
+export type LookupResult =
+  | { outcome: 'found'; entry: CatalogEntry; confident: boolean; foundTitle?: string }
+  | { outcome: 'not_found' }
+  /** The answer was cut off (a capped result list) before it could say; availability stays as is. */
+  | { outcome: 'inconclusive'; reason: string };
+
+export type Source = CatalogSource | LookupSource;
+
+/** Thrown by adapters when a page isn't shaped the way the adapter expects. */
+export class PageChangedError extends Error {
+  readonly failureType: FailureType = 'page_changed';
+  constructor(message: string) {
+    super(message);
+    this.name = 'PageChangedError';
+  }
+}
+
+export class BlockedError extends Error {
+  readonly failureType: FailureType = 'blocked';
+  constructor(message: string) {
+    super(message);
+    this.name = 'BlockedError';
+  }
+}
+
+export class HttpStatusError extends Error {
+  readonly failureType: FailureType = 'http_error';
+  constructor(
+    public status: number,
+    public url: string,
+    public body?: string
+  ) {
+    super(`HTTP ${status} from ${url}`);
+    this.name = 'HttpStatusError';
+  }
+}

@@ -149,3 +149,32 @@ describe('applying listings', () => {
     expect((await reviewItemModel.findById(item._id).lean())?.status).toBe('pending');
   });
 });
+
+describe('/health/jobs', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { jobModel } =
+    require('@justreadcomics/shared-node/dist/model/catalog') as typeof import('@justreadcomics/shared-node/dist/model/catalog');
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000);
+
+  it('is unhealthy before the worker has ever run', async () => {
+    expect((await request(app).get('/health/jobs')).status).toBe(503);
+  });
+
+  it('is healthy with a recent run and fresh sources, and never shows error text', async () => {
+    await jobModel.create([
+      { _id: 'worker-run', lastSuccessAt: hoursAgo(0.5) },
+      { _id: 'apple-books', intervalHours: 1, lastSuccessAt: hoursAgo(1) },
+      {
+        _id: 'dc-universe-infinite',
+        intervalHours: 168,
+        lastSuccessAt: hoursAgo(30),
+        lastError: 'HTTP 500 from https://x?key=secret'
+      }
+    ]);
+    const res = await request(app).get('/health/jobs');
+    expect(res.status).toBe(503); // DC has been failing for over a day
+    expect(JSON.stringify(res.body)).not.toContain('secret');
+    await jobModel.updateOne({ _id: 'dc-universe-infinite' }, { $unset: { lastError: '' } });
+    expect((await request(app).get('/health/jobs')).status).toBe(200);
+  });
+});

@@ -1,0 +1,11 @@
+# jrc-worker: hourly batch runs of every due source, then exit. No public services.
+# Deployed by scripts/deploy-worker.sh, which builds this image and points the scheduled machine at it.
+app = "jrc-worker"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+  build-target = "worker"
+
+[env]
+  NODE_ENV = "production"

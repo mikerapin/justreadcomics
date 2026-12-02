@@ -1,0 +1,8 @@
+import { appleBooks } from './adapters/apple-books.js';
+import { dcUniverseInfinite } from './adapters/dc-universe-infinite.js';
+import { googlePlayBooks } from './adapters/google-play-books.js';
+import type { Source } from './types.js';
+
+// Every source the worker runs. Adding a service: write an adapter, add it here, and add its slug to
+// SERVICES in packages/common/src/catalog.ts.
+export const sources = (): Source[] => [dcUniverseInfinite(), appleBooks(), googlePlayBooks()];

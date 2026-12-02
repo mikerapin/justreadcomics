@@ -23,6 +23,8 @@ export interface VolumeRecord {
   coverKey?: string;
   publisherPage?: { url: string; nativeId?: string };
   availability: Partial<Record<ServiceSlug, AvailabilityRecord>>;
+  /** When each lookup source last checked this volume, found or not; drives the rotation. */
+  lastChecked?: Partial<Record<ServiceSlug, Date>>;
   checkRequestedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -69,6 +71,7 @@ export interface ReviewItemRecord {
 }
 export interface JobRecord {
   _id: string;
+  intervalHours?: number;
   leaseUntil?: Date;
   lastRunAt?: Date;
   lastSuccessAt?: Date;
@@ -119,6 +122,10 @@ const volumeSchema: Schema<any> = new Schema<any>(
         strict: 'throw'
       }),
       default: () => ({})
+    },
+    lastChecked: {
+      type: new Schema(Object.fromEntries(SERVICE_SLUGS.map((slug) => [slug, Date])), { _id: false, strict: 'throw' }),
+      default: undefined
     },
     checkRequestedAt: Date
   },
@@ -190,6 +197,7 @@ reviewItemSchema.index(
 const jobSchema: Schema<any> = new Schema<any>(
   {
     _id: { type: String, required: true },
+    intervalHours: Number,
     leaseUntil: Date,
     lastRunAt: Date,
     lastSuccessAt: Date,
