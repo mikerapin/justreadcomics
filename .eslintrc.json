@@ -37,5 +37,15 @@
         "alphabetize": { "order": "asc" }
       }
     ]
-  }
+  },
+  "overrides": [
+    {
+      "files": ["*.ts", "*.tsx"],
+      "rules": {
+        "import/default": "off",
+        "import/namespace": "off",
+        "import/no-named-as-default-member": "off"
+      }
+    }
+  ]
 }
