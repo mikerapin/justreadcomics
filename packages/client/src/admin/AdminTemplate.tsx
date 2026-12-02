@@ -1,10 +1,12 @@
-import { Await, Navigate, Outlet, useLoaderData, useSearchParams } from 'react-router-dom';
-import Footer from '../components/Footer';
 import React, { Suspense } from 'react';
-import { AdminHeader } from './AdminHeader';
-import { Helmet } from 'react-helmet-async';
-import { AuthProvider } from '../providers/AuthProvider';
 import { Container } from 'react-bootstrap';
+import { Helmet } from 'react-helmet-async';
+import { Await, Navigate, Outlet, useLoaderData, useSearchParams } from 'react-router-dom';
+
+import Footer from '../components/Footer';
+import { AuthProvider } from '../providers/AuthProvider';
+
+import { AdminHeader } from './AdminHeader';
 
 export const AdminTemplate = () => {
   const [params] = useSearchParams();
@@ -21,9 +23,8 @@ export const AdminTemplate = () => {
           </div>
         }
       >
-        <Await
-          resolve={authPromise}
-          children={(user) => {
+        <Await resolve={authPromise}>
+          {(user) => {
             if (!user) {
               return <Navigate to={'/a/login'} />;
             }
@@ -38,7 +39,7 @@ export const AdminTemplate = () => {
               </AuthProvider>
             );
           }}
-        ></Await>
+        </Await>
       </Suspense>
     </>
   );
