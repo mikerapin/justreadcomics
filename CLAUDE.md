@@ -96,7 +96,7 @@ The three scraper action types in `packages/scraper/src/actions/`:
 
 ### Auth
 
-JWT-based. `verifyTokenMiddleware` in `shared-node` validates the `Authorization` header bearer token against `TOKEN_KEY`. `keyChecker` validates a query param key for mass import operations.
+JWT-based. `verifyTokenMiddleware` in `shared-node` validates the `Authorization` header bearer token against `TOKEN_KEY`. `keyChecker` checks the `x-api-key` header against `MASS_IMPORT_KEY` for mass import operations, and rejects with 401 when the key is unset or doesn't match.
 
 ## Git Workflow
 
