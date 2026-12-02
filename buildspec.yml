@@ -17,12 +17,12 @@ phases:
       # Push FE to S3 (variable is defined in the CodeBuild Environment settings)
       - aws s3 sync packages/client/dist/ s3://$AWS_S3_BUCKET_NAME
       # Invalidate cloudfront caches to immediately serve the new front-end files (variable is defined in the CodeBuild Environment settings)
-      - aws cloudfront create-invalidation --distribution-id $AWS_CLOUDFRONT_DISTRO --paths "/index.html" "/assets/*"
+      - aws cloudfront create-invalidation --distribution-id $AWS_CLOUDFRONT_DISTRO --paths "/*"
       - rm -rf packages/server/node_modules
       - mv node_modules packages/server
       # Workspace packages are relative symlinks into packages/, which the server artifact doesn't include.
       # Swap the two the server imports for real copies, and drop the rest.
-      - rm packages/server/node_modules/@justreadcomics/*
+      - rm packages/server/node_modules/@justreadcomics/* packages/server/node_modules/justreadcomics-lambda
       - cp -R packages/common packages/shared-node packages/server/node_modules/@justreadcomics/
 artifacts:
   type: zip
