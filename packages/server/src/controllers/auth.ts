@@ -29,12 +29,19 @@ authRouter.get('/me', (req: Request, res: Response) => {
         statusCode: 403,
         msg: 'A token is required for authentication'
       });
+      return;
     }
     /* Verifying the token. */
-    if (process.env.TOKEN_KEY) {
-      verify(token, process.env.TOKEN_KEY);
-      res.status(200).json({});
+    if (!process.env.TOKEN_KEY) {
+      console.error('[auth] TOKEN_KEY is not set — cannot verify tokens');
+      res.status(500).json({
+        statusCode: 500,
+        msg: 'Server misconfigured'
+      });
+      return;
     }
+    verify(token, process.env.TOKEN_KEY);
+    res.status(200).json({});
   } catch (err) {
     res.status(401).json({
       statusCode: 401,

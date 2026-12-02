@@ -79,3 +79,37 @@ describe('POST /auth/login', () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe('GET /auth/me', () => {
+  const load = () => {
+    let app!: express.Application;
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { authRouter } = require('../controllers/auth') as { authRouter: Router };
+      app = express();
+      app.use('/auth', authRouter);
+    });
+    return app;
+  };
+
+  afterEach(() => {
+    delete process.env.TOKEN_KEY;
+    jest.restoreAllMocks();
+  });
+
+  it('sends exactly one 403 when there is no token', async () => {
+    process.env.TOKEN_KEY = 'test-secret-key-for-jwt-signing';
+    const app = load();
+    const status = jest.spyOn(express.response, 'status');
+    const res = await request(app).get('/auth/me').set('Authorization', '');
+    expect(res.status).toBe(403);
+    expect(status).toHaveBeenCalledTimes(1);
+  });
+
+  it('responds with 500 when TOKEN_KEY is unset', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const app = load();
+    const res = await request(app).get('/auth/me').set('Authorization', 'Bearer abc').timeout(2000);
+    expect(res.status).toBe(500);
+  });
+});
