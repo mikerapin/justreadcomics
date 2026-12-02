@@ -1,6 +1,7 @@
 import { seriesScanners } from '../static/const';
-import { authFetch } from './fetch';
 import { IClientSeries } from '../types/series';
+
+import { authFetch } from './fetch';
 
 export interface IScannerResult {
   msg: string;

@@ -1,9 +1,10 @@
-import { Helmet } from 'react-helmet-async';
 import React, { useState } from 'react';
-import { useForm } from 'react-hook-form';
-import { loginFetch } from '../data/auth';
-import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, FloatingLabel, Form, Stack } from 'react-bootstrap';
+import { Helmet } from 'react-helmet-async';
+import { useForm } from 'react-hook-form';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+
+import { loginFetch } from '../data/auth';
 
 interface IAdminLoginForm {
   username: string;
@@ -41,9 +42,15 @@ export const AdminLogin = () => {
             <h1 className="h3 mb-3 fw-normal">Please sign in</h1>
 
             {sessionExpired && <p className="text-warning">Your session has expired. Please sign in again.</p>}
-            {error && <p className="text-danger">Sorry that login didn't work.</p>}
+            {error && <p className="text-danger">Sorry that login didn&apos;t work.</p>}
             <FloatingLabel controlId="username" label="Email address" className="mb-1">
-              <Form.Control {...register('username')} type="email" id="username" placeholder="name@example.com" autoComplete="off" />
+              <Form.Control
+                {...register('username')}
+                type="email"
+                id="username"
+                placeholder="name@example.com"
+                autoComplete="off"
+              />
             </FloatingLabel>
             <FloatingLabel controlId="password" label="Password" className="mb-3">
               <Form.Control {...register('password')} type="password" id="password" placeholder="Password" />

@@ -1,5 +1,6 @@
-import { authFetch } from './fetch';
 import { API_BASE_URL, USER_TOKEN_LOCAL_STORAGE_ID } from '../static/const';
+
+import { authFetch } from './fetch';
 
 export const authenticate = async () => {
   const token = window.localStorage.getItem(USER_TOKEN_LOCAL_STORAGE_ID);
