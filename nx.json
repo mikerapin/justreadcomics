@@ -4,6 +4,9 @@
     "build": {
       "cache": true,
       "dependsOn": ["^build"]
+    },
+    "test": {
+      "dependsOn": ["^build"]
     }
   },
   "affected": {
