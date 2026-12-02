@@ -39,7 +39,7 @@ Dependabot scans `main` only, so its 264 open alerts stay open until `v2` merges
 
 ## Open follow-ups (not vulnerabilities)
 
-1. **Deploy runtime is Node 18** in `buildspec.yml` and `template.yml`, but puppeteer 25 needs Node ≥22.12, vite 8 ≥20.19, and react-router 7 ≥20. vite 8 and puppeteer 25 already required newer Node before the 2026-12-02 pass; react-router 7 and nx 24 came in with it. `ci.yml` (also Node 18) sits at the repo root, not `.github/workflows/`, so GitHub never runs it.
+1. **Deploy runtimes:** `buildspec.yml` moved to Node 22 on 2026-12-02 (commit `d1d2451`). The Elastic Beanstalk platform is set in AWS and must be Node 20+ for `@aws-sdk/client-s3`. `template.yml` (lambda, not deployed by CodeBuild) still says `nodejs18.x`. `ci.yml` (also Node 18) sits at the repo root, not `.github/workflows/`, so GitHub never runs it.
 2. **`packages/lambda` build fails** on imports from `@justreadcomics/common/dist/{model,s3,util}` paths that don't exist. Its test script points at a `node_modules/jest` path that isn't there.
 3. **Two scraper suites fail to load** (`actions/mass.test.ts`, `actions/indexed.test.ts`): puppeteer 25 is ESM-only and these suites import it unmocked.
 4. **`common` and `shared-node` test scripts exit 1** (`"no test specified"`), so `npm test` always exits non-zero.
@@ -47,3 +47,4 @@ Dependabot scans `main` only, so its 264 open alerts stay open until `v2` merges
 6. **`@testing-library` 13 → 16** is no longer a security item (its nested minimatch is gone) but is still outdated.
 7. **Creating a service doesn't navigate to it.** `AdminServiceEdit.tsx` calls `redirectDocument()` in a submit handler; that only builds a `Response` for loaders and actions, so the URL stays `/admin/service/new` and a second submit creates a duplicate. Use `useNavigate()`.
 8. **`AdminTemplate.tsx` prints the auth token** on any admin page opened with `?token=` in the URL. Remove it or gate it to dev builds.
+9. **CodeBuild leftovers:** `aws s3 sync` runs without `--delete`, so the old CRA `static/*` files stay in the bucket (clean them once by hand; `--delete` would break lazy chunks for open tabs). `cache: paths: node_modules` caches nothing, because the build moves `node_modules` away; cache `.npm-cache` instead.

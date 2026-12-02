@@ -83,7 +83,7 @@ If you add new `@justreadcomics/common/dist/*` sub-path imports in the client, a
 
 **nx 24:** `nx migrate` detects AI agents and starts an agent-driven run that creates its own git commits; run it with `--agentic=false` and no `--create-commits`. Non-TTY output hides per-task logs; add `--output-style=static`.
 
-**Deploy runtime is Node 18** in `buildspec.yml` and `template.yml`, below what puppeteer 25 (≥22.12), vite 8 (≥20.19), and react-router 7 (≥20) require. `ci.yml` sits at the repo root, not `.github/workflows/`, so GitHub never runs it.
+**Deploy runtimes:** `buildspec.yml` (CodeBuild) runs Node 22. The Elastic Beanstalk platform that runs the server is set in AWS, not here, and must be Node 20+ (`@aws-sdk/client-s3` needs it). `template.yml` (lambda, not deployed by this pipeline) still says `nodejs18.x`. `ci.yml` sits at the repo root, not `.github/workflows/`, so GitHub never runs it.
 
 **cheerio pinned to exact `1.0.0`** in scraper — do NOT add caret or upgrade without confirming Node ≥ 20. `^1.0.0-rc.12` resolves to `1.2.0` which crashes on Node 18.
 
