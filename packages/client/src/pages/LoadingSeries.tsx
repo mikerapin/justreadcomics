@@ -1,7 +1,8 @@
-import { getSeriesImage } from '../util/image';
-import { Helmet } from 'react-helmet-async';
 import React from 'react';
 import { Col, Container, Placeholder, Row } from 'react-bootstrap';
+import { Helmet } from 'react-helmet-async';
+
+import { DEFAULT_COVER_IMAGE } from '../static/const';
 
 export const LoadingSeries = () => {
   return (
@@ -11,7 +12,7 @@ export const LoadingSeries = () => {
       </Helmet>
       <Row>
         <Col md={4}>
-          <img className="img-fluid" src={getSeriesImage()} alt="Loading" />
+          <img className="img-fluid" src={DEFAULT_COVER_IMAGE} alt="Loading" />
         </Col>
         <Col md={8}>
           <div className="text-content">
@@ -19,8 +20,9 @@ export const LoadingSeries = () => {
               <Placeholder xs={8} size="sm" style={{ height: '48px' }} />
             </Placeholder>
             <Placeholder animation="glow" style={{ marginTop: '10px' }}>
-              <Placeholder xs={7} /> <Placeholder xs={4} /> <Placeholder xs={4} /> <Placeholder xs={6} /> <Placeholder xs={8} /> <Placeholder xs={4} />{' '}
-              <Placeholder xs={6} /> <Placeholder xs={2} /> <Placeholder xs={5} /> <Placeholder xs={2} />
+              <Placeholder xs={7} /> <Placeholder xs={4} /> <Placeholder xs={4} /> <Placeholder xs={6} />{' '}
+              <Placeholder xs={8} /> <Placeholder xs={4} /> <Placeholder xs={6} /> <Placeholder xs={2} />{' '}
+              <Placeholder xs={5} /> <Placeholder xs={2} />
             </Placeholder>
           </div>
         </Col>

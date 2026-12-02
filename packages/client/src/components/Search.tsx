@@ -1,17 +1,19 @@
-import React, { ChangeEvent, useEffect, useRef, useState } from 'react';
-
+import { volumeLabel } from '@justreadcomics/common/dist/catalog';
 import { Dropdown } from 'bootstrap';
-import { fetchSeriesByName } from '../data/series';
-import { Form, Link } from 'react-router-dom';
-import { SeriesImage } from './SeriesImage';
-import { useSearch } from '../hooks/search';
+import React, { ChangeEvent, useEffect, useRef, useState } from 'react';
 import { Spinner } from 'react-bootstrap';
+import { Form, Link } from 'react-router-dom';
+
+import { useSearch } from '../hooks/search';
+
+import { volumePath } from './ResultCard';
+import { SeriesImage } from './SeriesImage';
 
 export const Search = () => {
   const dropdownElementRef = useRef<HTMLDivElement>(null);
   const dropdown = useRef<Dropdown | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const { searchResults, setSearchTerm, loading } = useSearch(fetchSeriesByName);
+  const { searchResults, setSearchTerm, loading, error } = useSearch();
 
   useEffect(() => {
     if (dropdownElementRef.current) {
@@ -33,7 +35,8 @@ export const Search = () => {
       return;
     }
     const val = e.target.value;
-    if (val.length > 2) searchInMenu(val);
+    setSearchTerm(val);
+    searchInMenu(val);
   };
 
   const checkCommand = (e: React.KeyboardEvent) => {
@@ -77,19 +80,19 @@ export const Search = () => {
               <Spinner />
             </div>
           )}
-          {searchResults?.map((hydratedSeries) => {
-            const { series } = hydratedSeries;
+          {error && <div className="dropdown-item-text text-danger">{error}</div>}
+          {searchResults.map((volume) => {
             return (
-              <Link key={series._id} to={`/series/${series._id}`} className="dropdown-item" onClick={closeMenu}>
+              <Link key={volume.id} to={volumePath(volume)} className="dropdown-item" onClick={closeMenu}>
                 <div className="d-flex g-2 align-items-center">
                   <div
                     className="d-flex align-items-center"
                     style={{ marginRight: 10, minWidth: 48, maxHeight: 48, overflow: 'hidden' }}
                   >
-                    <SeriesImage series={series} style={{ width: 48 }} alt={series.seriesName} />
+                    <SeriesImage coverUrl={volume.coverUrl} style={{ width: 48 }} alt="" />
                   </div>
                   <div className="text-truncate" style={{ maxWidth: 320 }}>
-                    {series.seriesName}
+                    {volumeLabel(volume)}
                   </div>
                 </div>
               </Link>

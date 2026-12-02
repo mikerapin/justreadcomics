@@ -1,135 +1,97 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { IFetchMultipleSeriesWithCursor } from '../types/series';
-import { fetchAllSeries, fetchSeriesByName } from '../data/series';
+import type { Page, VolumeSummary } from '@justreadcomics/common/dist/catalog';
+import { getService, volumeLabel } from '@justreadcomics/common/dist/catalog';
+import React, { useEffect, useState } from 'react';
+import { Alert, Button, Container, Form as BootstrapForm, InputGroup, Stack, Table } from 'react-bootstrap';
 import { Form, Link, useSearchParams } from 'react-router-dom';
+
 import { Pagination } from '../components/Pagination';
-import { Container, InputGroup, Stack, Form as BootstrapForm, Button, Table } from 'react-bootstrap';
-import { ServiceImage } from '../components/ServiceImage';
+import { volumePath } from '../components/ResultCard';
+import { ServiceLogo } from '../components/ServiceLogo';
+import { searchVolumes } from '../data/volumes';
 
 export const AdminSeries = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [cursor, setCursor] = useState<number>(parseInt(searchParams?.get('cursor') ?? '0'));
-  const [seriesList, setSeriesList] = useState<IFetchMultipleSeriesWithCursor>();
-  const searchRef = useRef<HTMLInputElement>(null);
-  const search = searchParams.get('s');
+  const [list, setList] = useState<Page<VolumeSummary>>();
+  const [error, setError] = useState<string>();
+  const search = searchParams.get('s') ?? '';
+  const page = Math.max(0, Number(searchParams.get('page')) || 0);
 
   useEffect(() => {
-    if (search) {
-      fetchSeriesByName({ seriesName: search, isLargeSearch: true, cursor: cursor }).then((results) => {
-        setSeriesList(results);
-      });
-    } else {
-      fetchAllSeries(cursor).then((res) => {
-        setSeriesList(res);
-      });
-    }
-  }, [search, cursor, searchParams]);
+    let current = true;
+    searchVolumes(search, page).then(
+      (r) => current && (setList(r), setError(undefined)),
+      (err: Error) => current && (setList(undefined), setError(err.message))
+    );
+    return () => {
+      current = false;
+    };
+  }, [search, page]);
 
-  const onSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const input = e.currentTarget.querySelector('#page-search') as HTMLInputElement;
-    if (input && input.value.length > 2) {
-      searchParams.set('s', input.value);
-      updateCursor(0);
-      setSearchParams(searchParams);
-    }
-  };
-
-  const clearSearch = () => {
-    searchParams.delete('s');
-    if (searchRef.current) {
-      searchRef.current.value = '';
-    }
-    setSearchParams(searchParams);
-  };
-
-  const updateCursor = (newCursor: number) => {
-    setCursor(newCursor);
-    searchParams.set('cursor', `${newCursor}`);
-    setSearchParams(searchParams);
-  };
-
-  const nextPage = () => {
-    if (seriesList?.hasNextPage) {
-      setCursor(cursor + 1);
-      updateCursor(cursor + 1);
-    }
-  };
-
-  const prevPage = () => {
-    if (seriesList?.hasPrevPage) {
-      const newCursor = cursor - 1;
-      updateCursor(newCursor);
-    }
-  };
-
-  const renderSeries = () => {
-    if (!seriesList?.data) {
-      return null;
-    }
-
-    return seriesList.data.map((hydratedSeries) => {
-      const { _id, seriesName, lastScan } = hydratedSeries.series;
-      return (
-        <tr key={_id}>
-          <td>
-            <Link to={`/admin/series/${_id}`}>{seriesName}</Link>
-          </td>
-          <td>
-            {hydratedSeries.services &&
-              hydratedSeries.services.map((service) => {
-                return <ServiceImage key={service._id} service={service} size="xs" />;
-              })}
-          </td>
-          <td>{lastScan || 'Unknown'}</td>
-          <td>
-            <Link to={`/series/${_id}`} className="btn btn-sm btn-primary">
-              Public
-            </Link>
-          </td>
-        </tr>
-      );
-    });
-  };
+  const go = (s: string, p = 0) => setSearchParams({ ...(s ? { s } : {}), ...(p ? { page: String(p) } : {}) });
 
   return (
     <Container>
-      <Stack className="justify-content-end">
-        <Link to="/admin/series/new" type="button" className="btn btn-primary">
-          + Add
+      <Stack direction="horizontal" className="mb-3">
+        <h1 className="h3 me-auto">Series</h1>
+        <Link to="/admin/series/new" className="btn btn-primary">
+          Add a series
         </Link>
       </Stack>
-      <Form role="search" action="/search" onSubmit={onSubmit}>
-        <Stack gap={2} className="mt-3">
-          <h2 className="me-2">Search:</h2>
-          <InputGroup>
-            <BootstrapForm.Control
-              ref={searchRef}
-              autoComplete="off"
-              name="search"
-              id="page-search"
-              type="text"
-              defaultValue={search ?? undefined}
-              aria-label="Search..."
-            />
-            <Button variant="secondary" name="clear" type="button" onClick={clearSearch}>
-              Clear
-            </Button>
-          </InputGroup>
-        </Stack>
+      <Form
+        role="search"
+        onSubmit={(e: React.FormEvent<HTMLFormElement>) => {
+          e.preventDefault();
+          go((e.currentTarget.elements.namedItem('search') as HTMLInputElement).value.trim());
+        }}
+      >
+        <InputGroup className="mb-3">
+          <BootstrapForm.Control
+            name="search"
+            type="search"
+            defaultValue={search}
+            aria-label="Search series"
+            autoComplete="off"
+          />
+          <Button type="submit" variant="secondary">
+            Search
+          </Button>
+        </InputGroup>
       </Form>
+      {error && <Alert variant="danger">{error}</Alert>}
       <Table striped responsive hover>
         <thead>
           <tr>
-            <th>Name</th>
-            <th>Services</th>
-            <th>Last Scan</th>
+            <th>Series</th>
+            <th>Confirmed on</th>
             <th></th>
           </tr>
         </thead>
-        <tbody>{renderSeries()}</tbody>
+        <tbody>
+          {list?.data.map((volume) => (
+            <tr key={volume.id}>
+              <td>
+                <Link to={`/admin/series/${volume.id}`}>{volumeLabel(volume)}</Link>
+              </td>
+              <td>
+                {volume.services.map((slug) => (
+                  <ServiceLogo key={slug} service={getService(slug)} size="xs" />
+                ))}
+              </td>
+              <td>
+                <Link to={volumePath(volume)} className="btn btn-sm btn-outline-secondary">
+                  Public page
+                </Link>
+              </td>
+            </tr>
+          ))}
+        </tbody>
       </Table>
-      <Pagination hasPrev={seriesList?.hasPrevPage} hasNext={seriesList?.hasNextPage} nextAction={nextPage} prevAction={prevPage} />
+      <Pagination
+        hasPrev={page > 0}
+        hasNext={list?.hasMore}
+        nextAction={() => go(search, page + 1)}
+        prevAction={() => go(search, page - 1)}
+      />
     </Container>
   );
 };

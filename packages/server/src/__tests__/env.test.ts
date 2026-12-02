@@ -5,7 +5,8 @@ const base = {
   TOKEN_KEY: 'k',
   EMAIL: 'a@b.c',
   PASSWORD_HASH: HASH,
-  ALLOWED_ORIGINS: 'https://www.justreadcomics.com, http://localhost:3000'
+  ALLOWED_ORIGINS: 'https://www.justreadcomics.com, http://localhost:3000',
+  IMAGE_BASE_URL: 'https://images.example/'
 };
 const saved = { ...process.env };
 afterEach(() => {
@@ -38,5 +39,11 @@ describe('env checks', () => {
 
   it('requires AWS settings in production only', () => {
     expect(() => load({ NODE_ENV: 'production' })).toThrow(/AWS_ACCESS_KEY_ID/);
+  });
+});
+
+describe('IMAGE_BASE_URL', () => {
+  it.each([['https://images.example'], ['images.example/']])('rejects %s', (url) => {
+    expect(() => load({ IMAGE_BASE_URL: url })).toThrow(/IMAGE_BASE_URL/);
   });
 });

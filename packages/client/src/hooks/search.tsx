@@ -1,40 +1,37 @@
+import type { VolumeSummary } from '@justreadcomics/common/dist/catalog';
 import { useEffect, useState } from 'react';
-import { IFetchSeriesSearchOptions } from '../data/series';
-import { IFetchMultipleSeriesWithCursor, IHydratedSeries } from '../types/series';
 
-export const useSearch = (
-  searchFunction: (options: IFetchSeriesSearchOptions) => Promise<IFetchMultipleSeriesWithCursor>,
-  isLargeSearch?: boolean
-) => {
+import { searchVolumes } from '../data/volumes';
+
+// Search-as-you-type: waits 400 ms after the last keystroke and ignores answers to older queries.
+export const useSearch = () => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [searchResults, setSearchResults] = useState<IHydratedSeries[]>([]);
-  const [cursor, setCursor] = useState<number | undefined>();
-  const [loading, setLoading] = useState<boolean>(false);
+  const [searchResults, setSearchResults] = useState<VolumeSummary[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>();
+
   useEffect(() => {
-    const delayDebounceFn = setTimeout(() => {
-      if (searchTerm.length >= 2) {
-        searchFunction({ seriesName: searchTerm, isLargeSearch, cursor }).then((res) => {
-          setSearchResults(res.data);
-          setLoading(false);
-        });
-      }
-    }, 500);
-
-    return () => {
-      setLoading(true);
+    if (searchTerm.trim().length < 2) {
       setSearchResults([]);
-      clearTimeout(delayDebounceFn);
-      setTimeout(() => {
-        setLoading(false);
-      }, 15000);
+      setLoading(false);
+      setError(undefined);
+      return;
+    }
+    let current = true;
+    setLoading(true);
+    const timer = setTimeout(() => {
+      searchVolumes(searchTerm)
+        .then(
+          (page) => current && (setSearchResults(page.data.slice(0, 8)), setError(undefined)),
+          (err: Error) => current && setError(err.message)
+        )
+        .finally(() => current && setLoading(false));
+    }, 400);
+    return () => {
+      current = false;
+      clearTimeout(timer);
     };
-  }, [searchTerm, cursor, isLargeSearch, searchFunction]);
+  }, [searchTerm]);
 
-  return {
-    loading,
-    searchTerm,
-    setSearchTerm,
-    searchResults,
-    setCursor
-  };
+  return { loading, error, searchTerm, setSearchTerm, searchResults };
 };

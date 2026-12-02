@@ -8,13 +8,7 @@ export default defineConfig({
     port: 3000
   },
   optimizeDeps: {
-    include: [
-      '@justreadcomics/common',
-      '@justreadcomics/common/dist/const',
-      '@justreadcomics/common/dist/types/queue',
-      '@justreadcomics/common/dist/types/series',
-      '@justreadcomics/common/dist/types/services'
-    ]
+    include: ['@justreadcomics/common/dist/catalog']
   },
   build: {
     commonjsOptions: {

@@ -1,72 +1,74 @@
+import type { Page, VolumeSummary } from '@justreadcomics/common/dist/catalog';
 import React, { useEffect, useState } from 'react';
-import { fetchSeriesByName } from '../data/series';
-import { IFetchMultipleSeriesWithCursor } from '../types/series';
-import { ResultCard } from '../components/ResultCard';
-import { Pagination } from '../components/Pagination';
+import { Alert, Container, Form as BootstrapForm, Row, Stack } from 'react-bootstrap';
 import { Helmet } from 'react-helmet-async';
-import { Container, Form as BootstrapForm, Row, Stack } from 'react-bootstrap';
 import { Form, useSearchParams } from 'react-router-dom';
+
+import { Pagination } from '../components/Pagination';
+import { ResultCard } from '../components/ResultCard';
+import { searchVolumes } from '../data/volumes';
 
 export const SearchPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [cursor, setCursor] = useState<number>(parseInt(searchParams?.get('cursor') ?? '0'));
-  const [searchResults, setSearchResults] = useState<IFetchMultipleSeriesWithCursor>();
-  const search = searchParams.get('s');
+  const [results, setResults] = useState<Page<VolumeSummary>>();
+  const [error, setError] = useState<string>();
+  const search = searchParams.get('s') ?? '';
+  const page = Math.max(0, Number(searchParams.get('page')) || 0);
 
   useEffect(() => {
-    if (search) {
-      fetchSeriesByName({ seriesName: search, isLargeSearch: true, cursor: cursor }).then((results) => {
-        setSearchResults(results);
-      });
-    }
-  }, [search, cursor, searchParams]);
+    if (!search) return;
+    let current = true;
+    searchVolumes(search, page).then(
+      (r) => current && (setResults(r), setError(undefined)),
+      (err: Error) => current && (setResults(undefined), setError(err.message))
+    );
+    return () => {
+      current = false;
+    };
+  }, [search, page]);
+
+  const go = (next: { s?: string; page?: number }) =>
+    setSearchParams({ s: next.s ?? search, ...(next.page ? { page: String(next.page) } : {}) });
 
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const input = e.currentTarget.querySelector('#page-search') as HTMLInputElement;
-    if (input && input.value.length > 2) {
-      searchParams.set('s', input.value);
-      setSearchParams(searchParams);
-    }
-  };
-
-  const updateCursor = (newCursor: number) => {
-    setCursor(newCursor);
-    searchParams.set('cursor', `${newCursor}`);
-    setSearchParams(searchParams);
-  };
-
-  const nextPage = () => {
-    if (searchResults?.hasNextPage) {
-      setCursor(cursor + 1);
-      updateCursor(cursor + 1);
-    }
-  };
-
-  const prevPage = () => {
-    if (searchResults?.hasPrevPage) {
-      const newCursor = cursor - 1;
-      updateCursor(newCursor);
-    }
+    if (input.value.trim().length >= 2) go({ s: input.value.trim() });
   };
 
   return (
     <Container>
       <Helmet>
-        <title>just read comics | Search</title>
+        <title>{search ? `${search} | ` : ''}just read comics</title>
       </Helmet>
       <Form role="search" action="/search" onSubmit={onSubmit}>
         <Stack direction="horizontal" gap={3} className="align-items-center mt-5">
-          <h2>Search:</h2>
-          <BootstrapForm.Control size="lg" type="text" placeholder="Search..." defaultValue={search ?? undefined} id="page-search" autoComplete="off" />
+          <h1 className="h2 mb-0">Search</h1>
+          <BootstrapForm.Control
+            size="lg"
+            type="search"
+            placeholder="Series title"
+            defaultValue={search}
+            id="page-search"
+            autoComplete="off"
+          />
         </Stack>
       </Form>
+      {error && (
+        <Alert variant="danger" className="mt-3">
+          {error}
+        </Alert>
+      )}
+      {results && !results.data.length && <p className="mt-3">No series match &ldquo;{search}&rdquo;.</p>}
       <Row xs={1} sm={2} md={3} className="mt-3 g-3">
-        {searchResults?.data?.map((hydratedSeries) => (
-          <ResultCard key={hydratedSeries.series._id} hydratedSeries={hydratedSeries} />
-        ))}
+        {results?.data.map((volume) => <ResultCard key={volume.id} volume={volume} />)}
       </Row>
-      <Pagination hasNext={searchResults?.hasNextPage} hasPrev={searchResults?.hasPrevPage} nextAction={nextPage} prevAction={prevPage} />
+      <Pagination
+        hasNext={results?.hasMore}
+        hasPrev={page > 0}
+        nextAction={() => go({ page: page + 1 })}
+        prevAction={() => go({ page: page - 1 })}
+      />
     </Container>
   );
 };

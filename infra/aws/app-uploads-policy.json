@@ -5,7 +5,7 @@
       "Sid": "UploadCoversAndServiceLogos",
       "Effect": "Allow",
       "Action": "s3:PutObject",
-      "Resource": "arn:aws:s3:::justreadcomics-images/*"
+      "Resource": "arn:aws:s3:::REPLACE_WITH_AWS_S3_BUCKET_NAME/*"
     }
   ]
 }

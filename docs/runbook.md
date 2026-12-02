@@ -34,7 +34,8 @@ Prerequisites: `fly auth login`, the `jrc-admin` AWS CLI profile, an Atlas datab
    `AWS_DEPLOY_ROLE_ARN`, and `CLOUDFRONT_DISTRIBUTION_ID`, and the secret `FLY_API_TOKEN`
    (`fly tokens create deploy -a jrc-api`). The role uses `infra/aws/github-deploy-trust.json` and
    `infra/aws/github-deploy-policy.json`. After that, merging to `main` deploys.
-6. App upload credentials: an IAM user with `infra/aws/app-uploads-policy.json`; its keys go in
+6. App upload credentials: an IAM user with `infra/aws/app-uploads-policy.json`, after replacing
+   `REPLACE_WITH_AWS_S3_BUCKET_NAME` with the bucket `IMAGE_BASE_URL` serves. Its keys go in
    `.env.production`.
 
 ## When something's down
@@ -47,8 +48,9 @@ Prerequisites: `fly auth login`, the `jrc-admin` AWS CLI profile, an Atlas datab
 ## Migrate the 2023 catalog (once)
 
 `packages/worker/src/migrate.ts` copies database `justreadcomics` (the 2023 shape) into
-`DATABASE_NAME` (normally `jrc`) in the new shape. It never writes the source, so rollback is
-setting `DATABASE_NAME` back.
+`DATABASE_NAME` (normally `jrc`) in the new shape. It never writes the source. The API reads only
+the new shape, so rolling back means redeploying the previous release and pointing
+`DATABASE_NAME` back at `justreadcomics`.
 
 The script loads `.env.<NODE_ENV>` like everything else, so `NODE_ENV` picks the database server:
 `NODE_ENV=production` reads `.env.production` (Atlas), anything else `.env.development`.
@@ -57,9 +59,8 @@ The script loads `.env.<NODE_ENV>` like everything else, so `NODE_ENV` picks the
    `npm run build && NODE_ENV=production DATABASE_NAME=jrc npm run migrate -w @justreadcomics/worker`
 2. Write into the empty target: add `-- --write`. Rerunning needs `-- --write --replace`, which
    swaps in a fresh `volumes` collection and leaves checks and the review queue alone.
-3. Point the API at the new database (`DATABASE_NAME=jrc` in `.env.production`, then
-   `scripts/sync-fly-secrets.sh`) only with an API build that reads `volumes`; earlier builds read
-   the 2023 `comic_series` collection and would find nothing in `jrc`.
+3. Deploy the API with `DATABASE_NAME=jrc` (edit `.env.production`, then
+   `scripts/sync-fly-secrets.sh`).
 4. Expected counts from the 2026-12-02 dump: 8,175 volumes; 8,195 links, of which 6,218 become
    publisher pages (Marvel Unlimited and Image), 1,957 hidden DC Universe Infinite leads, 10 hidden
    Kindle leads, and 10 dropped for having no URL; 1,964 covers kept.

@@ -1,9 +1,10 @@
 import React from 'react';
-import Logo from '../components/Logo';
-import { Link, useLocation, useParams } from 'react-router-dom';
-import { getRoutePath } from '../util/getRoutePath';
-import { useAuth } from '../providers/AuthProvider';
 import { Button, Container, Nav, Navbar } from 'react-bootstrap';
+import { Link, useLocation, useParams } from 'react-router-dom';
+
+import Logo from '../components/Logo';
+import { useAuth } from '../providers/AuthProvider';
+import { getRoutePath } from '../util/getRoutePath';
 
 export const AdminHeader = () => {
   const location = useLocation();
@@ -32,22 +33,10 @@ export const AdminHeader = () => {
                 Series
               </Link>
               <Link
-                to="/admin/services"
-                className={`m-2 btn ${path.match('/admin/service') ? 'btn-danger' : 'btn-secondary'}`}
+                to="/admin/review"
+                className={`m-2 btn ${path.match('/admin/review') ? 'btn-danger' : 'btn-secondary'}`}
               >
-                Services
-              </Link>
-              <Link
-                to="/admin/queue"
-                className={`m-2 btn ${path.match('/admin/queue') ? 'btn-danger' : 'btn-secondary'}`}
-              >
-                Queue
-              </Link>
-              <Link
-                to="/admin/user-submissions"
-                className={`m-2 btn ${path.match('/admin/user-submissions') ? 'btn-danger' : 'btn-secondary'}`}
-              >
-                User Submissions
+                Review queue
               </Link>
             </Nav>
 

@@ -1,36 +1,29 @@
-import { IHydratedSeries } from '../types/series';
-import React from 'react';
+import type { VolumeSummary } from '@justreadcomics/common/dist/catalog';
+import { getService, volumeLabel } from '@justreadcomics/common/dist/catalog';
+import { Card, Col, Stack } from 'react-bootstrap';
 import { Link } from 'react-router-dom';
+
 import { SeriesImage } from './SeriesImage';
-import { ButtonGroup, Card, CardText, Col, Stack } from 'react-bootstrap';
-import { ServiceImage } from './ServiceImage';
+import { ServiceLogo } from './ServiceLogo';
 
-export const ResultCard = ({ hydratedSeries }: { hydratedSeries: IHydratedSeries }) => {
-  const { series, services } = hydratedSeries;
-  return (
-    <Col>
-      <Card className="shadow-sm">
-        <div className="d-flex align-items-center" style={{ minHeight: 420, maxHeight: 420, overflow: 'hidden' }}>
-          <SeriesImage series={series} alt={series.seriesName} className="bd-placeholder-img card-img-top" />
-        </div>
-        <Card.Body>
-          <CardText style={{ minHeight: '48px' }}>{series.seriesName}</CardText>
+export const volumePath = (volume: Pick<VolumeSummary, 'id' | 'slug'>) => `/series/${volume.id}/${volume.slug}`;
 
-          <Stack direction="horizontal" gap={2}>
-            <ButtonGroup>
-              <Link to={`/series/${series._id}`} type="button" className="btn btn-sm btn-outline-secondary">
-                View
-              </Link>
-            </ButtonGroup>
-
-            <div className="ms-auto">
-              {services?.map((service) => {
-                return <ServiceImage key={service._id} service={service} size="xs" />;
-              })}
-            </div>
-          </Stack>
-        </Card.Body>
-      </Card>
-    </Col>
-  );
-};
+export const ResultCard = ({ volume }: { volume: VolumeSummary }) => (
+  <Col>
+    <Card className="shadow-sm h-100">
+      <Link to={volumePath(volume)} className="d-flex align-items-center overflow-hidden" style={{ height: 420 }}>
+        <SeriesImage coverUrl={volume.coverUrl} alt={volumeLabel(volume)} className="card-img-top" />
+      </Link>
+      <Card.Body>
+        <Card.Title as="h2" className="h6">
+          <Link to={volumePath(volume)}>{volumeLabel(volume)}</Link>
+        </Card.Title>
+        <Stack direction="horizontal" gap={1} className="flex-wrap">
+          {volume.services.map((slug) => (
+            <ServiceLogo key={slug} service={getService(slug)} size="xs" />
+          ))}
+        </Stack>
+      </Card.Body>
+    </Card>
+  </Col>
+);

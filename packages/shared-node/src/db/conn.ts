@@ -8,7 +8,7 @@ connection.on('error', (err) => logError(err, 'MongoDB connection error'));
 // The database name is config so a migration's rollback is one value.
 export const connectToServer = async () => {
   await connect(process.env.DATABASE_URL as string, {
-    dbName: process.env.DATABASE_NAME || 'justreadcomics',
+    dbName: process.env.DATABASE_NAME || 'jrc',
     serverSelectionTimeoutMS: 10_000
   });
   logInfo({ db: connection.name, host: connection.host }, 'connected to MongoDB');

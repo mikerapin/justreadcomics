@@ -8,6 +8,7 @@ loadConfig([
   'EMAIL',
   'PASSWORD_HASH',
   'ALLOWED_ORIGINS',
+  'IMAGE_BASE_URL',
   ...(process.env.NODE_ENV === 'production' ? ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_S3_BUCKET_NAME'] : [])
 ]);
 
@@ -15,6 +16,9 @@ loadConfig([
 // stray quote or space is easy to introduce. Catch the ones that would fail silently later.
 if (!/^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(process.env.PASSWORD_HASH as string)) {
   throw new Error('PASSWORD_HASH is not a bcrypt hash; check for quotes or spaces around the value');
+}
+if (!/^https?:\/\/.+\/$/.test(process.env.IMAGE_BASE_URL as string)) {
+  throw new Error('IMAGE_BASE_URL must be an http(s) URL ending in "/"');
 }
 for (const origin of (process.env.ALLOWED_ORIGINS as string).split(',').map((o) => o.trim())) {
   let parsed: string | undefined;

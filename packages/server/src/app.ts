@@ -6,10 +6,8 @@ import { MulterError } from 'multer';
 import { isDbConnected } from '@justreadcomics/shared-node/dist/db/conn';
 import { logError } from '@justreadcomics/shared-node/dist/util/logger';
 import { authRouter } from './controllers/auth';
-import { seriesRouter } from './controllers/series';
-import { servicesRouter } from './controllers/services';
-import { queueRouter } from './controllers/queue';
-import { userQueueRouter } from './controllers/user-queue';
+import { reviewRouter } from './controllers/review';
+import { volumesRouter } from './controllers/volumes';
 
 export const app = express();
 
@@ -40,19 +38,19 @@ app.post(
 );
 // Per client address: a loose cap on reads, a tight one on writes.
 const isRead = (method: string) => method === 'GET' || method === 'HEAD';
-app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: 300, skip: (req) => !isRead(req.method) }));
-app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: 30, skip: (req) => isRead(req.method) }));
+const tooMany = { msg: 'Too many requests. Wait a minute and try again.' };
+app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: 300, skip: (req) => !isRead(req.method), message: tooMany }));
+app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: 30, skip: (req) => isRead(req.method), message: tooMany }));
 app.use('/api/auth', authRouter);
-app.use('/api/series', seriesRouter);
-app.use('/api/services', servicesRouter);
-app.use('/api/queue', queueRouter);
-app.use('/api/user-queue', userQueueRouter);
+app.use('/api/volumes', volumesRouter);
+app.use('/api/review', reviewRouter);
 
 // Client mistakes (bad JSON, a body over the limit) keep their 4xx; everything else is a logged 500.
 app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
   if (res.headersSent) return next(err);
   const status = (err as { status?: number; code?: string }).status ?? (err instanceof MulterError ? 400 : undefined);
-  if (status && status >= 400 && status < 500) {
+  // 4xx are the client's to fix; 503 is a named, temporary server condition worth showing too.
+  if (status && ((status >= 400 && status < 500) || status === 503)) {
     res.status(status).json({ msg: (err as Error).message });
     return;
   }

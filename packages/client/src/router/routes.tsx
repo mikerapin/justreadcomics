@@ -4,21 +4,15 @@ import { redirect } from 'react-router-dom';
 import { AdminHome } from '../admin/AdminHome';
 import { AdminLogin } from '../admin/AdminLogin';
 import { AdminSeries } from '../admin/AdminSeries';
-import { AdminSeriesEdit } from '../admin/AdminSeriesEdit';
-import { AdminService } from '../admin/AdminService';
-import { AdminServiceEdit } from '../admin/AdminServiceEdit';
 import { AdminTemplate } from '../admin/AdminTemplate';
-import { QueueList } from '../admin/QueueList';
-import { QueueView } from '../admin/QueueView';
-import { UserSubmissionView } from '../admin/UserSubmissionView';
-import { UserSubmissionsList } from '../admin/UserSubmissionsList';
+import { ReviewList } from '../admin/ReviewList';
+import { VolumeEdit } from '../admin/VolumeEdit';
 import { checkAuth } from '../data/auth';
 import ErrorPage from '../pages/ErrorPage';
 import Home from '../pages/Home';
 import PageTemplate from '../pages/PageTemplate';
 import { SearchPage } from '../pages/SearchPage';
 import { SeriesDetail } from '../pages/SeriesDetail';
-import { SeriesEditPage } from '../pages/SeriesEditPage';
 import { USER_TOKEN_LOCAL_STORAGE_ID } from '../static/const';
 
 export const siteRouter = [
@@ -32,16 +26,13 @@ export const siteRouter = [
         element: <Home />
       },
       {
-        path: '/series/:id',
+        // /series/:id (2023 links) redirects to /series/:id/:slug once the series loads.
+        path: '/series/:id/:slug?',
         element: <SeriesDetail />
       },
       {
         path: '/search',
         element: <SearchPage />
-      },
-      {
-        path: '/edit/series/:id',
-        element: <SeriesEditPage />
       }
     ]
   },
@@ -71,39 +62,15 @@ export const siteRouter = [
       },
       {
         path: '/admin/series/new',
-        element: <AdminSeriesEdit />
+        element: <VolumeEdit />
       },
       {
         path: '/admin/series/:id',
-        element: <AdminSeriesEdit />
+        element: <VolumeEdit />
       },
       {
-        path: '/admin/services',
-        element: <AdminService />
-      },
-      {
-        path: '/admin/service/new',
-        element: <AdminServiceEdit />
-      },
-      {
-        path: '/admin/service/:id',
-        element: <AdminServiceEdit />
-      },
-      {
-        path: '/admin/queue',
-        element: <QueueList />
-      },
-      {
-        path: '/admin/queue/:id',
-        element: <QueueView />
-      },
-      {
-        path: '/admin/user-submissions',
-        element: <UserSubmissionsList />
-      },
-      {
-        path: '/admin/user-submissions/:id',
-        element: <UserSubmissionView />
+        path: '/admin/review',
+        element: <ReviewList />
       }
     ]
   }

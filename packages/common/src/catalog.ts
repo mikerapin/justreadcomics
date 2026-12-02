@@ -177,3 +177,58 @@ export const parseVolumeName = (name: string): { title: string; startYear?: numb
   const endYear = match[3] ? Number(match[3]) : undefined;
   return { title: match[1].trim(), startYear, ...(endYear ? { endYear } : {}) };
 };
+
+// API response shapes.
+
+export interface Page<T> {
+  data: T[];
+  page: number;
+  hasMore: boolean;
+}
+
+export interface VolumeSummary {
+  id: string;
+  title: string;
+  slug: string;
+  startYear?: number;
+  endYear?: number;
+  publisher?: string;
+  coverUrl?: string;
+  /** Services with a confirmed listing. */
+  services: ServiceSlug[];
+}
+
+export interface AvailabilityView {
+  service: ServiceDef;
+  terms: Terms[];
+  coverage: Coverage;
+  issuesAvailable?: number;
+  issuesTotal?: number;
+  url: string;
+  lastCheckedAt?: string;
+}
+
+export interface VolumeView extends VolumeSummary {
+  description?: string;
+  credits?: Credit[];
+  publisherPage?: { url: string; nativeId?: string };
+  availability: AvailabilityView[];
+  /** Other volumes with the same title, oldest first. */
+  otherVolumes: VolumeSummary[];
+}
+
+export interface ReviewItemView {
+  id: string;
+  kind: 'new_match' | 'identity' | 'user_report';
+  status: 'pending' | 'accepted' | 'rejected';
+  service?: string;
+  volume?: VolumeSummary;
+  proposed: Record<string, unknown>;
+  note?: string;
+  createdAt: string;
+  rejectReason?: string;
+}
+
+/** "Saga (2012)", "Batman (2011 - 2016)", "Batman (2016 - )". */
+export const volumeLabel = (v: Pick<VolumeSummary, 'title' | 'startYear' | 'endYear'>) =>
+  v.startYear ? `${v.title} (${v.startYear}${v.endYear ? ` - ${v.endYear}` : ''})` : v.title;
