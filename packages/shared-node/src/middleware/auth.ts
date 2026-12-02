@@ -3,8 +3,8 @@ import { verify } from 'jsonwebtoken';
 
 export const keyChecker = (req: Request, res: Response, next: NextFunction) => {
   const key = process.env.MASS_IMPORT_KEY;
-  if (req.headers['x-api-key'] !== key) {
-    res.status(400).json({ msg: 'no key, no import' });
+  if (!key || req.headers['x-api-key'] !== key) {
+    res.status(401).json({ msg: 'no key, no import' });
     return;
   }
   next();
