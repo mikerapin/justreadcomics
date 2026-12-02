@@ -1,0 +1,37 @@
+name: Deploy
+# Runs on merge to main once Mike sets the repository variable DEPLOY_ENABLED=true
+# (and AWS_DEPLOY_ROLE_ARN, CLOUDFRONT_DISTRIBUTION_ID, plus the FLY_API_TOKEN secret).
+on:
+  push:
+    branches: [main]
+
+concurrency: deploy
+
+jobs:
+  deploy:
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --prefer-offline=false
+      - run: npm run build
+      - run: npm test
+      # API first: if it fails, the old client keeps talking to the old API.
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - run: flyctl deploy -c fly.api.toml --remote-only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+      # No --delete: open tabs still load the previous build's lazy chunks.
+      - run: aws s3 sync packages/client/dist/ s3://www.justreadcomics.com
+      - run: aws cloudfront create-invalidation --distribution-id "${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}" --paths '/*'

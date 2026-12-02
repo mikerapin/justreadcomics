@@ -1,5 +1,5 @@
 import express, { Response, Request } from 'express';
-import { verifyTokenMiddleware } from '@justreadcomics/shared-node/dist/middleware/auth';
+import { adminOnly } from '@justreadcomics/shared-node/dist/middleware/auth';
 import { IUserQueueReviewData } from '@justreadcomics/common/dist/types/queue';
 import { confirmIdFromBodyAndFetchSeries } from '@justreadcomics/shared-node/dist/middleware/refreshFetch';
 import { logError } from '@justreadcomics/shared-node/dist/util/logger';
@@ -49,7 +49,7 @@ NEXT STEPS:
 */
 userQueueRouter.post(
   '/submit',
-  [verifyTokenMiddleware, confirmIdFromBodyAndFetchSeries],
+  [...adminOnly, confirmIdFromBodyAndFetchSeries],
   async (req: UserQueueSubmissionRequest, res: Response) => {
     try {
       const fetchedSeries = res.locals.series;
@@ -100,7 +100,7 @@ userQueueRouter.post(
   }
 );
 
-userQueueRouter.get('/client-fetch/:id', [verifyTokenMiddleware], async (req: Request, res: Response) => {
+userQueueRouter.get('/client-fetch/:id', adminOnly, async (req: Request, res: Response) => {
   const id = req.params.id;
   const queueId = req.query.qid as string;
   if (!id) {
@@ -125,7 +125,7 @@ userQueueRouter.get('/client-fetch/:id', [verifyTokenMiddleware], async (req: Re
   }
 });
 
-userQueueRouter.get('/get/all', [verifyTokenMiddleware], async (req: Request, res: Response) => {
+userQueueRouter.get('/get/all', adminOnly, async (req: Request, res: Response) => {
   try {
     const userQueues = await userQueueModel.find().sort('createdAt').limit(100).sort({ createdAt: -1 });
     const hydratedUserQueues = userQueues.map(async (queue) => hydratedUserQueueForAdmin(queue));
@@ -137,7 +137,7 @@ userQueueRouter.get('/get/all', [verifyTokenMiddleware], async (req: Request, re
   }
 });
 
-userQueueRouter.get('/get/:id', [verifyTokenMiddleware], async (req: Request, res: Response) => {
+userQueueRouter.get('/get/:id', adminOnly, async (req: Request, res: Response) => {
   const id = req.params.id;
   if (!id) {
     res.status(404).json({

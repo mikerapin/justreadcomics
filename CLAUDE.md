@@ -52,9 +52,9 @@ npm run format
 
 ### Environment Config
 
-Each backend package loads its config from `./config/.env.${NODE_ENV}.local` (e.g. `packages/server/config/.env.development.local`). The `dotenv.config()` call in each `server.ts` **must stay at the top**, before any module imports that need env vars — this is a known constraint noted in comments.
+The API loads `<repo root>/.env.${NODE_ENV}` (`.env.development` or `.env.production`, both gitignored) through `loadConfig` in `packages/shared-node/src/config.ts`, imported first by `packages/server/src/env.ts`. It exits naming any required key that's missing; values already in the environment win, so containers take config from the host. `.env.example` lists every key, and `docs/runbook.md` covers production secrets (`scripts/sync-fly-secrets.sh`).
 
-Required env vars: `DATABASE_URL`, `TOKEN_KEY`, `MASS_IMPORT_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_BUCKET_NAME`.
+Required for the API: `DATABASE_URL`, `TOKEN_KEY`, `EMAIL`, `PASSWORD_HASH`, `ALLOWED_ORIGINS`.
 
 ### CommonJS Imports from `@justreadcomics/common`
 
@@ -96,7 +96,7 @@ The three scraper action types in `packages/scraper/src/actions/`:
 
 ### Auth
 
-JWT-based. `verifyTokenMiddleware` in `shared-node` validates the `Authorization` header bearer token against `TOKEN_KEY`. `keyChecker` checks the `x-api-key` header against `MASS_IMPORT_KEY` for mass import operations, and rejects with 401 when the key is unset or doesn't match.
+JWT-based. `verifyTokenMiddleware` in `shared-node` validates the `Authorization: Bearer` token against `TOKEN_KEY` (403 without a header, 401 for a bad or role-less token). Tokens carry `sub` and `role`; admin routes use `adminOnly` (`verifyTokenMiddleware` plus `requireRole('admin')`), which leaves room for contributor roles.
 
 ## Git Workflow
 

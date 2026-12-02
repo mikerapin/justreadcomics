@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/coverage
+.git
+.npm-cache
+.env
+.env.*
+!.env.example
+packages/*/config
+packages/client/build
+.claude
+*.log

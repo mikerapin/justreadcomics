@@ -1,7 +1,6 @@
 import React, { Suspense } from 'react';
-import { Container } from 'react-bootstrap';
 import { Helmet } from 'react-helmet-async';
-import { Await, Navigate, Outlet, useLoaderData, useSearchParams } from 'react-router-dom';
+import { Await, Navigate, Outlet, useLoaderData } from 'react-router-dom';
 
 import Footer from '../components/Footer';
 import { AuthProvider } from '../providers/AuthProvider';
@@ -9,7 +8,6 @@ import { AuthProvider } from '../providers/AuthProvider';
 import { AdminHeader } from './AdminHeader';
 
 export const AdminTemplate = () => {
-  const [params] = useSearchParams();
   const authPromise = useLoaderData() as string | null;
   return (
     <>
@@ -35,7 +33,6 @@ export const AdminTemplate = () => {
                   <Outlet />
                 </div>
                 <Footer />
-                <Container>{params.get('token') && <code>Token: {user.toString()}</code>}</Container>
               </AuthProvider>
             );
           }}

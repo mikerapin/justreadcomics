@@ -1,7 +1,7 @@
 import { isAllowedImageHost } from '../controllers/queue';
 
 jest.mock('@justreadcomics/shared-node/dist/middleware/auth', () => ({
-  verifyTokenMiddleware: jest.fn()
+  adminOnly: []
 }));
 jest.mock('@justreadcomics/shared-node/dist/model/lookup', () => ({}));
 jest.mock('@justreadcomics/shared-node/dist/model/series', () => ({}));

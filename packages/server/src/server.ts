@@ -1,56 +1,44 @@
-import express from 'express';
-import cors from 'cors';
-import helmet from 'helmet';
-import { rateLimit } from 'express-rate-limit';
-import dotenv from 'dotenv';
-// don't move this line down or the DB won't connect correctly
-dotenv.config({ path: `./config/.env.${process.env.NODE_ENV}.local` });
-import { seriesRouter } from './controllers/series';
-import { servicesRouter } from './controllers/services';
-import { authRouter } from './controllers/auth';
-import { connectToServer } from '@justreadcomics/shared-node/dist/db/conn';
-import { uploadSeriesImageFromUrlToS3 } from '@justreadcomics/shared-node/dist/s3/s3';
+import './env';
+import type { Server } from 'node:http';
+import { connectToServer, disconnectFromServer } from '@justreadcomics/shared-node/dist/db/conn';
 import { logError, logFatal, logInfo } from '@justreadcomics/shared-node/dist/util/logger';
-import { queueRouter } from './controllers/queue';
-import { userQueueRouter } from './controllers/user-queue';
+import { app } from './app';
 
-const app = express();
-
-const port = process.env.SERVER_PORT || 8090;
-
-const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10 });
-const writeLimiter = rateLimit({ windowMs: 60 * 1000, limit: 30 });
-
-process.on('uncaughtException', function (err) {
-  logFatal(err);
-  logInfo('Node NOT Exiting...');
+process.on('uncaughtException', (err) => {
+  logFatal(err, 'uncaught exception');
+  process.exit(1);
 });
 
-app.use(helmet());
-app.use(cors({ origin: process.env.ALLOWED_ORIGINS?.split(',') ?? '*' }));
-app.use(express.json({ limit: '100kb' }));
-app.use(express.urlencoded({ limit: '100kb', extended: true }));
-// app.use(loggerMiddleware);
-app.use('/api/auth', authLimiter, authRouter);
-app.use('/api/series', writeLimiter, seriesRouter);
-app.use('/api/services', writeLimiter, servicesRouter);
-app.use('/api/queue', writeLimiter, queueRouter);
-app.use('/api/user-queue', writeLimiter, userQueueRouter);
+const start = async () => {
+  await connectToServer();
+  const port = Number(process.env.SERVER_PORT) || 8090;
+  // Express 5 hands listen errors (port in use) to this callback; reject so start() fails loudly.
+  const server = await new Promise<Server>((resolve, reject) => {
+    const s = app.listen(port, (err?: Error) => (err ? reject(err) : resolve(s)));
+  });
+  logInfo(`API listening on ${port}`);
 
-app.get('/test', (req, res) => {
-  uploadSeriesImageFromUrlToS3(
-    'test',
-    'https://dw9to29mmj727.cloudfront.net/properties/2016/3081-628_th_mitamathumb_jpg.jpeg'
-  ).then(() => res.status(200).json('nice'));
-});
+  let stopping = false;
+  const stop = (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    logInfo(`${signal}: shutting down`);
+    server.close((closeErr) => {
+      if (closeErr) logError(closeErr, 'closing the HTTP server failed');
+      disconnectFromServer().then(
+        () => process.exit(closeErr ? 1 : 0),
+        (dbErr) => {
+          logError(dbErr, 'closing the database connection failed');
+          process.exit(1);
+        }
+      );
+    });
+  };
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  process.on('SIGINT', () => stop('SIGINT'));
+};
 
-const server = app.listen(port, async () => {
-  try {
-    logInfo(`Attempting to connect to db on ${process.env.NODE_ENV}`);
-    await connectToServer();
-  } catch (e: unknown) {
-    logError(e);
-  }
-  logInfo(`Server is running on port: ${port}`);
+start().catch((err) => {
+  logFatal(err, 'API failed to start');
+  process.exit(1);
 });
-server.timeout = 180000;

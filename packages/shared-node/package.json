@@ -4,9 +4,9 @@
   "description": "shared functions and utilities for node servers",
   "main": "dist/index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start:dev": "tsc -w",
-    "build": "tsc"
+    "build": "tsc",
+    "test": "vitest run",
+    "start:dev": "tsc -w"
   },
   "author": "Mike Rapin",
   "license": "ISC",
@@ -14,26 +14,23 @@
     "@aws-sdk/client-s3": "^3.431.0",
     "@aws-sdk/credential-providers": "^3.431.0",
     "@justreadcomics/common": "1.0.0",
-    "@justreadcomics/shared-node": "1.0.0",
     "@types/express": "^5.0.1",
-    "dotenv": "^16.3.1",
     "express": "^5.1.0",
     "mongoose": "^8.24.12",
     "multer": "^2.5.0",
-    "multer-s3": "^3.0.1",
     "pino": "^8.16.1",
-    "pino-http": "^8.5.1",
-    "pino-pretty": "^10.2.3",
-    "puppeteer": "^25.19.0",
-    "typescript": "^5.3.3"
+    "typescript": "^5.3.3",
+    "jsonwebtoken": "^9.0.2",
+    "@types/jsonwebtoken": "^9.0.4"
   },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "^8.30.1",
     "@typescript-eslint/parser": "^8.30.1",
-    "dotenv-cli": "^7.3.0",
     "eslint": "^8.57.0",
     "eslint-config-prettier": "^9.1.0",
     "eslint-plugin-prettier": "^5.1.2",
-    "prettier": "^3.1.1"
+    "prettier": "^3.1.1",
+    "pino-pretty": "^10.2.3",
+    "vitest": "4.1.12"
   }
 }

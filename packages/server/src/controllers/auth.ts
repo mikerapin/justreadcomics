@@ -1,76 +1,34 @@
-import express from 'express';
-import { Request, Response } from 'express';
-import { sign, verify } from 'jsonwebtoken';
+import express, { Request, Response } from 'express';
+import { sign } from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
+import { AuthClaims, verifyTokenMiddleware } from '@justreadcomics/shared-node/dist/middleware/auth';
+import { logWarn } from '@justreadcomics/shared-node/dist/util/logger';
 
-// most of the auth business here was taken from this guide:
-//   https://hackernoon.com/how-to-add-authentication-to-a-full-stack-mern-web-application
-
+// One admin account from config for now; contributor accounts add a users collection later.
 const authRouter = express.Router();
 
-const EMAIL = process.env.EMAIL;
-const PASSWORD_HASH = process.env.PASSWORD_HASH;
-const TOKEN = process.env.TOKEN_KEY || '';
-
-if (!PASSWORD_HASH) {
-  console.warn(
-    '[auth] PASSWORD_HASH is not set — all login attempts will fail. Run: PASSWORD=yourpassword npx ts-node scripts/hash-password.ts'
-  );
-}
-
-authRouter.get('/me', (req: Request, res: Response) => {
-  const token = String(req.headers.authorization)
-    .replace(/^Bearer|^jwt/i, '')
-    .replace(/^\s+|\s+$/gi, '');
-
-  try {
-    if (!token) {
-      res.status(403).json({
-        statusCode: 403,
-        msg: 'A token is required for authentication'
-      });
-      return;
-    }
-    /* Verifying the token. */
-    if (!process.env.TOKEN_KEY) {
-      console.error('[auth] TOKEN_KEY is not set — cannot verify tokens');
-      res.status(500).json({
-        statusCode: 500,
-        msg: 'Server misconfigured'
-      });
-      return;
-    }
-    verify(token, process.env.TOKEN_KEY);
-    res.status(200).json({});
-  } catch (err) {
-    res.status(401).json({
-      statusCode: 401,
-      msg: 'Invalid Token'
-    });
-  }
+authRouter.get('/me', verifyTokenMiddleware, (req: Request, res: Response) => {
+  const { sub, role } = res.locals.auth as AuthClaims;
+  res.status(200).json({ sub, role });
 });
 
-/* If the email and password are correct, then return a token. */
 authRouter.post('/login', async (req: Request, res: Response) => {
-  const { username, password } = req.body;
-
-  const passwordValid = PASSWORD_HASH ? await bcrypt.compare(password, PASSWORD_HASH) : false;
-
-  if (username === EMAIL && passwordValid) {
-    const token = sign({ username, sub: username }, TOKEN, {
-      expiresIn: '7d'
-    });
-    res.status(200).json({
-      statusCode: 200,
-      msg: 'Login successful',
-      token
-    });
+  const { username, password } = req.body ?? {};
+  if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
+    res.status(400).json({ msg: 'Username and password are required' });
     return;
   }
-  res.status(401).json({
-    statusCode: 401,
-    msg: 'Invalid Credentials'
-  });
+
+  const valid = username === process.env.EMAIL && (await bcrypt.compare(password, process.env.PASSWORD_HASH as string));
+  if (!valid) {
+    logWarn({ reason: username === process.env.EMAIL ? 'bad password' : 'unknown user' }, 'login failed');
+    res.status(401).json({ msg: 'Invalid Credentials' });
+    return;
+  }
+
+  const claims: Pick<AuthClaims, 'sub' | 'role'> = { sub: username, role: 'admin' };
+  const token = sign(claims, process.env.TOKEN_KEY as string, { expiresIn: '7d' });
+  res.status(200).json({ msg: 'Login successful', token });
 });
 
 export { authRouter };

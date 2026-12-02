@@ -1,5 +1,5 @@
 import express, { Request, Response } from 'express';
-import { verifyTokenMiddleware } from '@justreadcomics/shared-node/dist/middleware/auth';
+import { adminOnly } from '@justreadcomics/shared-node/dist/middleware/auth';
 import { getServiceModelById, getSeriesModelById } from '@justreadcomics/shared-node/dist/model/lookup';
 import { seriesModel } from '@justreadcomics/shared-node/dist/model/series';
 import { uploadSeriesImageFromUrlToS3 } from '@justreadcomics/shared-node/dist/s3/s3';
@@ -41,7 +41,7 @@ const getHydratedQueue = async (queue: IQueue): Promise<IHydratedQueue> => {
   };
 };
 
-queueRouter.get('/get/all', [verifyTokenMiddleware], async (req: Request, res: Response) => {
+queueRouter.get('/get/all', adminOnly, async (req: Request, res: Response) => {
   const filterStatus = req.query.status;
   const filterType = req.query.type;
 
@@ -62,7 +62,7 @@ queueRouter.get('/get/all', [verifyTokenMiddleware], async (req: Request, res: R
   res.status(200).json(data);
 });
 
-queueRouter.get('/get/:id', [verifyTokenMiddleware], async (req: Request, res: Response) => {
+queueRouter.get('/get/:id', adminOnly, async (req: Request, res: Response) => {
   const id = req.params.id;
   if (!id) {
     res.status(403).json({ msg: 'no id? no queue' });
@@ -78,7 +78,7 @@ queueRouter.get('/get/:id', [verifyTokenMiddleware], async (req: Request, res: R
   }
 });
 
-queueRouter.post('/review/:id', [verifyTokenMiddleware], async (req: ReviewQueueRequest, res: Response) => {
+queueRouter.post('/review/:id', adminOnly, async (req: ReviewQueueRequest, res: Response) => {
   const queueId = req.params.id;
   if (!queueId) {
     res.status(403).json({ msg: 'no id? no queue' });
@@ -141,7 +141,7 @@ queueRouter.post('/review/:id', [verifyTokenMiddleware], async (req: ReviewQueue
   }
 });
 
-queueRouter.post('/review/:id/reject', [verifyTokenMiddleware], async (req: Request, res: Response) => {
+queueRouter.post('/review/:id/reject', adminOnly, async (req: Request, res: Response) => {
   const queueId = req.params.id;
   if (!queueId) {
     res.status(403).json({ msg: 'no id? no queue' });

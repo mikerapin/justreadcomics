@@ -13,23 +13,18 @@ interface IAdminLoginForm {
 
 export const AdminLogin = () => {
   const { register, handleSubmit } = useForm<IAdminLoginForm>();
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const sessionExpired = searchParams.get('expired') === '1';
 
   const submitAction = handleSubmit(async (loginForm) => {
-    loginFetch(loginForm)
-      .then((result) => {
-        if (result) {
-          navigate('/admin');
-        } else {
-          setError(true);
-        }
-      })
-      .catch(() => {
-        setError(true);
-      });
+    const result = await loginFetch(loginForm);
+    if (result.ok) {
+      navigate('/admin');
+    } else {
+      setError(result.msg ?? "Sorry that login didn't work.");
+    }
   });
   return (
     <>
@@ -42,7 +37,7 @@ export const AdminLogin = () => {
             <h1 className="h3 mb-3 fw-normal">Please sign in</h1>
 
             {sessionExpired && <p className="text-warning">Your session has expired. Please sign in again.</p>}
-            {error && <p className="text-danger">Sorry that login didn&apos;t work.</p>}
+            {error && <p className="text-danger">{error}</p>}
             <FloatingLabel controlId="username" label="Email address" className="mb-1">
               <Form.Control
                 {...register('username')}

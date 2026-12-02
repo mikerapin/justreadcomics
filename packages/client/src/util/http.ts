@@ -1,33 +1,9 @@
-export const getBaseUrl = () => {
-  let url;
-  switch (import.meta.env.MODE) {
-    case 'production':
-      url = 'https://api.justreadcomics.com';
-      break;
-    case 'test':
-      url = 'http://localhost:8080';
-      break;
-    case 'development':
-    default:
-      url = 'http://localhost:8090';
-  }
+// Set VITE_API_URL or VITE_SCRAPER_URL at build time to point a build somewhere else (staging, previews).
+const pick = (override: string | undefined, production: string, development: string) =>
+  override || (import.meta.env.PROD ? production : development);
 
-  return url;
-};
+export const getBaseUrl = () =>
+  pick(import.meta.env.VITE_API_URL, 'https://api.justreadcomics.com', 'http://localhost:8090');
 
-export const getScraperBaseUrl = () => {
-  let url;
-  switch (import.meta.env.MODE) {
-    case 'production':
-      url = 'https://find.justreadcomics.com';
-      break;
-    case 'test':
-      url = 'http://localhost:9080';
-      break;
-    case 'development':
-    default:
-      url = 'http://localhost:9090';
-  }
-
-  return url;
-};
+export const getScraperBaseUrl = () =>
+  pick(import.meta.env.VITE_SCRAPER_URL, 'https://find.justreadcomics.com', 'http://localhost:9090');

@@ -8,7 +8,7 @@ import {
   lookupServicesForSeries
 } from '@justreadcomics/shared-node/dist/model/lookup';
 import { IHydratedSeries, ISeries } from '@justreadcomics/common/dist/types/series';
-import { verifyTokenMiddleware } from '@justreadcomics/shared-node/dist/middleware/auth';
+import { adminOnly } from '@justreadcomics/shared-node/dist/middleware/auth';
 import { seriesModel } from '@justreadcomics/shared-node/dist/model/series';
 import { upload } from '@justreadcomics/shared-node/dist/util/multer';
 import { uploadImageToS3 } from '@justreadcomics/shared-node/dist/s3/s3';
@@ -75,7 +75,7 @@ seriesRouter.get('/get/:id', async (req: Request, res: Response) => {
   res.status(200).json(results);
 });
 
-seriesRouter.post('/create', [verifyTokenMiddleware], async (req: CreateSeriesRequest, res: Response) => {
+seriesRouter.post('/create', adminOnly, async (req: CreateSeriesRequest, res: Response) => {
   const { seriesName, description, image, credits, services, meta, lastScan } = req.body;
   try {
     const newSeries = new seriesModel({
@@ -101,7 +101,7 @@ seriesRouter.post('/create', [verifyTokenMiddleware], async (req: CreateSeriesRe
 
 seriesRouter.patch(
   '/update-image/:id',
-  [verifyTokenMiddleware, upload.single('imageBlob')],
+  [...adminOnly, upload.single('imageBlob')],
   async (req: Request, res: Response) => {
     try {
       let fileUrl;
@@ -138,7 +138,7 @@ seriesRouter.patch(
   }
 );
 
-seriesRouter.patch('/update/:id', [verifyTokenMiddleware], async (req: CreateSeriesRequest, res: Response) => {
+seriesRouter.patch('/update/:id', adminOnly, async (req: CreateSeriesRequest, res: Response) => {
   const { seriesName, description, image, credits, services, meta, lastScan } = req.body;
   try {
     const series = await seriesModel.findOneAndUpdate(
@@ -169,48 +169,54 @@ seriesRouter.patch('/update/:id', [verifyTokenMiddleware], async (req: CreateSer
   }
 });
 
-seriesRouter.patch('/update/:id/series-service/:serviceId', async (req: UpdateSeriesServiceRequest, res: Response) => {
-  const { seriesServiceUrl } = req.body;
-  const seriesServiceId = req.params.serviceId;
-  const seriesId = req.params.id;
-  const newSeriesService = {
-    _id: seriesServiceId,
-    seriesServiceUrl
-  };
+seriesRouter.patch(
+  '/update/:id/series-service/:serviceId',
+  adminOnly,
+  async (req: UpdateSeriesServiceRequest, res: Response) => {
+    const { seriesServiceUrl } = req.body;
+    const seriesServiceId = req.params.serviceId;
+    const seriesId = req.params.id;
+    const newSeriesService = {
+      _id: seriesServiceId,
+      seriesServiceUrl
+    };
 
-  if (!seriesServiceId || !seriesId) {
-    res.status(404).json({ error: true, message: `missing the series id or the service id, idk what to say...` });
-    return;
-  }
-
-  try {
-    const series = await getSeriesModelById(seriesId);
-    const service = await getServiceModelById(seriesServiceId);
-    if (series && service) {
-      const seriesService = series.services?.id(seriesServiceId);
-      if (seriesService) {
-        // update series service
-        seriesService.seriesServiceUrl = seriesServiceUrl;
-        await seriesService.save();
-      } else {
-        if (series.services) {
-          series.services.push(newSeriesService);
-        } else {
-          series.set({ services: [newSeriesService] });
-        }
-      }
-      await series.save();
-      const hydratedServices = await lookupServicesForSeries(series.services);
-
-      res.status(200).json({ series: series, services: hydratedServices });
-    } else {
-      res.status(404).json({ error: true, message: `could not find ${seriesId} using service id ${seriesServiceId}` });
+    if (!seriesServiceId || !seriesId) {
+      res.status(404).json({ error: true, message: `missing the series id or the service id, idk what to say...` });
+      return;
     }
-  } catch (error: any) {
-    logError(error);
-    res.status(400).json({ message: error.message });
+
+    try {
+      const series = await getSeriesModelById(seriesId);
+      const service = await getServiceModelById(seriesServiceId);
+      if (series && service) {
+        const seriesService = series.services?.id(seriesServiceId);
+        if (seriesService) {
+          // update series service
+          seriesService.seriesServiceUrl = seriesServiceUrl;
+          await seriesService.save();
+        } else {
+          if (series.services) {
+            series.services.push(newSeriesService);
+          } else {
+            series.set({ services: [newSeriesService] });
+          }
+        }
+        await series.save();
+        const hydratedServices = await lookupServicesForSeries(series.services);
+
+        res.status(200).json({ series: series, services: hydratedServices });
+      } else {
+        res
+          .status(404)
+          .json({ error: true, message: `could not find ${seriesId} using service id ${seriesServiceId}` });
+      }
+    } catch (error: any) {
+      logError(error);
+      res.status(400).json({ message: error.message });
+    }
   }
-});
+);
 
 // Search by name Method
 seriesRouter.get('/get-name/:name', async (req: Request, res: Response) => {

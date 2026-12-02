@@ -1,0 +1,19 @@
+# Local stack: `docker compose up --build`. Reads .env.development for secrets;
+# the database always points at the local container.
+services:
+  mongo:
+    image: mongo:7
+    ports: ['127.0.0.1:27017:27017']
+    volumes: ['mongo:/data/db']
+
+  api:
+    build: { context: ., target: api }
+    env_file: [.env.development]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: mongodb://mongo:27017
+    ports: ['127.0.0.1:8090:8080']
+    depends_on: [mongo]
+
+volumes:
+  mongo:

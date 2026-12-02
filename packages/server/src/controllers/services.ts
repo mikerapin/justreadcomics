@@ -4,7 +4,7 @@ import { Types } from 'mongoose';
 import { IService } from '@justreadcomics/common/dist/types/services';
 import { upload } from '@justreadcomics/shared-node/dist/util/multer';
 import { servicesModel } from '@justreadcomics/shared-node/dist/model/services';
-import { verifyTokenMiddleware } from '@justreadcomics/shared-node/dist/middleware/auth';
+import { adminOnly } from '@justreadcomics/shared-node/dist/middleware/auth';
 import { uploadImageToS3 } from '@justreadcomics/shared-node/dist/s3/s3';
 
 interface IServiceRequestBody extends IService {
@@ -68,7 +68,7 @@ servicesRouter.get('/get/:id', async (req: Request, res: Response) => {
 
 servicesRouter.post(
   '/create',
-  [verifyTokenMiddleware],
+  adminOnly,
   upload.single('imageBlob'),
   async (req: CreateServiceRequest, res: Response) => {
     const { serviceName, siteUrl, searchUrl, type } = req.body;
@@ -104,7 +104,7 @@ servicesRouter.post(
 
 servicesRouter.patch(
   '/update-image/:id',
-  [verifyTokenMiddleware],
+  adminOnly,
   upload.single('imageBlob'),
   async (req: Request, res: Response) => {
     try {
@@ -138,7 +138,7 @@ servicesRouter.patch(
   }
 );
 
-servicesRouter.patch('/update/:id', [verifyTokenMiddleware], async (req: CreateServiceRequest, res: Response) => {
+servicesRouter.patch('/update/:id', adminOnly, async (req: CreateServiceRequest, res: Response) => {
   const { serviceName, siteUrl, image, type, searchUrl } = req.body;
   try {
     const updatedService = await servicesModel.findOneAndUpdate(

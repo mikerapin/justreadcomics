@@ -1,52 +1,14 @@
 import pino from 'pino';
-import pinoHttp from 'pino-http';
-import { isDevelopment } from '@justreadcomics/common/dist/util/process';
 
-const PINO_CONFIG = {
+// JSON lines everywhere except local development, so hosts and the failure log can parse them.
+const logger = pino({
   level: process.env.PINO_LOG_LEVEL || 'info',
-  formatters: {
-    level: (label: any) => {
-      return { level: label.toUpperCase() };
-    }
-  },
-  redact: {
-    paths: ['authorization', 'req.headers.authorization'],
-    censor: '***bearer token***'
-  },
+  redact: { paths: ['authorization', 'req.headers.authorization'], censor: '[redacted]' },
   timestamp: pino.stdTimeFunctions.isoTime,
-  transport: {
-    target: 'pino-pretty',
-    options: {
-      colorize: true
-    }
-  }
-};
+  ...(process.env.NODE_ENV === 'development' ? { transport: { target: 'pino-pretty' } } : {})
+});
 
-const PINO_LOG_FILENAME = 'pino-logger.log';
-const PINO_LOG_FILE = `./${PINO_LOG_FILENAME}`;
-
-const logger = pino(PINO_CONFIG);
-
-export const loggerMiddleware = pinoHttp(PINO_CONFIG);
-export const logFatal = (data: any) => {
-  if (isDevelopment()) {
-    console.log('FATAL');
-    console.log(data);
-  }
-  logger.fatal(data);
-};
-export const logError = (data: any) => {
-  if (isDevelopment()) {
-    console.log('ERROR');
-    console.log(data);
-  }
-  logger.error(data);
-};
-
-export const logInfo = (data: any) => {
-  if (isDevelopment()) {
-    console.log('INFO');
-    console.log(data);
-  }
-  logger.info(data);
-};
+export const logFatal = (data: unknown, msg?: string) => logger.fatal(data, msg);
+export const logError = (data: unknown, msg?: string) => logger.error(data, msg);
+export const logWarn = (data: unknown, msg?: string) => logger.warn(data, msg);
+export const logInfo = (data: unknown, msg?: string) => logger.info(data, msg);

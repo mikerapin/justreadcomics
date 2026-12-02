@@ -1,3 +1,5 @@
+// Puppeteer 25 is ESM-only; ts-jest's CommonJS setup can't load it.
+jest.mock('puppeteer', () => ({ launch: jest.fn() }));
 import { Request, Response } from 'express';
 import { scrapeIndexedShonenJumpSeriesAction } from '../../actions/indexed';
 import { getSeriesModelById } from '@justreadcomics/shared-node/dist/model/lookup';
