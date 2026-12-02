@@ -47,3 +47,10 @@ describe('IMAGE_BASE_URL', () => {
     expect(() => load({ IMAGE_BASE_URL: url })).toThrow(/IMAGE_BASE_URL/);
   });
 });
+
+describe('FAILURE_LOG_TOKEN_SHA256', () => {
+  it('rejects a hash pasted with shasum\'s trailing " -"', () => {
+    expect(() => load({ FAILURE_LOG_TOKEN_SHA256: `${'a'.repeat(64)}  -` })).toThrow(/FAILURE_LOG_TOKEN_SHA256/);
+    expect(() => load({ FAILURE_LOG_TOKEN_SHA256: 'a'.repeat(64) })).not.toThrow();
+  });
+});

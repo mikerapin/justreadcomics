@@ -1,5 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { readFile } from 'node:fs/promises';
+import { join, normalize } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 // Credentials come from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY through the SDK's default chain.
 // S3_ENDPOINT points at an S3-compatible server (MinIO) for local runs.
@@ -51,4 +54,36 @@ export const uploadCover = async (slug: string, body: Buffer) => {
     'public, max-age=31536000, immutable'
   );
   return key;
+};
+
+/**
+ * Reads a saved check page by key, from CHECK_ARTIFACTS_BUCKET or (locally) CHECK_ARTIFACTS_DIR,
+ * gunzipping `.gz` keys. Keys come from the database, but are still kept inside `checks/`.
+ */
+/** Keys the worker writes: `checks/<date>/<check id>.<ext>`. */
+export const isArtifactKey = (key: string) => /^checks\/[\w-]+\/[\w.-]+$/.test(key) && normalize(key) === key;
+
+export const readArtifact = async (key: string): Promise<Buffer> => {
+  // Keys come from the database, not the caller: a bad one is a server bug, logged as such.
+  if (!isArtifactKey(key)) throw new Error(`Not a check artifact key: ${key}`);
+  let body: Buffer;
+  // Saved pages expire after 45 days; a missing one is a 404, not a server error.
+  const gone = (err: unknown) => {
+    const e = err as { name?: string; code?: string; $metadata?: { httpStatusCode?: number } };
+    if (e?.name === 'NoSuchKey' || e?.code === 'ENOENT' || e?.$metadata?.httpStatusCode === 404) {
+      throw Object.assign(new Error('That saved page has expired or was never stored'), { status: 404 });
+    }
+    throw err;
+  };
+  if (process.env.CHECK_ARTIFACTS_BUCKET) {
+    const res = await s3()
+      .send(new GetObjectCommand({ Bucket: process.env.CHECK_ARTIFACTS_BUCKET, Key: key }))
+      .catch(gone);
+    body = Buffer.from(await (res.Body as { transformToByteArray(): Promise<Uint8Array> }).transformToByteArray());
+  } else if (process.env.CHECK_ARTIFACTS_DIR) {
+    body = await readFile(join(process.env.CHECK_ARTIFACTS_DIR, key)).catch(gone);
+  } else {
+    throw Object.assign(new Error("Saved pages aren't configured (CHECK_ARTIFACTS_BUCKET is unset)"), { status: 503 });
+  }
+  return key.endsWith('.gz') ? gunzipSync(body) : body;
 };

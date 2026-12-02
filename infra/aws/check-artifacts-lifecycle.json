@@ -1,0 +1,10 @@
+{
+  "Rules": [
+    {
+      "ID": "expire-check-artifacts",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "checks/" },
+      "Expiration": { "Days": 45 }
+    }
+  ]
+}

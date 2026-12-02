@@ -6,7 +6,11 @@ import { pathToFileURL } from 'node:url';
 import type { ServiceSlug } from '@justreadcomics/common/dist/catalog.js';
 import { loadConfig } from '@justreadcomics/shared-node/dist/config.js';
 import { connectToServer, disconnectFromServer } from '@justreadcomics/shared-node/dist/db/conn.js';
-import { jobModel, volumeModel } from '@justreadcomics/shared-node/dist/model/catalog.js';
+import {
+  checkModel,
+  jobModel,
+  volumeModel,
+} from '@justreadcomics/shared-node/dist/model/catalog.js';
 import type {
   CheckRecord,
   JobRecord,
@@ -30,6 +34,7 @@ import {
   recordFailure,
   recordFound,
   recordInconclusive,
+  recordListed,
   recordMissing,
   type RunState,
 } from './sources/record.js';
@@ -106,6 +111,7 @@ const runCatalog = async (
   const index = buildIndex(volumes, source.nativeIdFromUrl);
   const seen = new Set<string>();
   const stats = { listed: 0, found: 0, review: 0, missing: 0, duplicates: 0 };
+  const started = Date.now();
 
   for await (const entry of source.list(ctx)) {
     if (shouldStop(deadline))
@@ -119,7 +125,7 @@ const runCatalog = async (
           continue;
         }
         seen.add(volume.id);
-        await recordFound(run, service, volume, entry, 0);
+        await recordFound(run, service, volume, entry, 0, 'match');
         stats.found += 1;
       }
     } else {
@@ -131,6 +137,7 @@ const runCatalog = async (
 
   // A clean listing retires what it leaves out, so first make sure it really is the whole catalog.
   const previous = Number((job?.stats as { listed?: number } | undefined)?.listed ?? 0);
+  if (!stats.listed) throw new PageChangedError('The listing returned no series');
   if (previous && stats.listed < previous * (1 - MAX_SHRINK)) {
     throw new PageChangedError(
       `Listing shrank from ${previous} to ${stats.listed} series; not treating the difference as removals`
@@ -144,9 +151,10 @@ const runCatalog = async (
     const current = volume.current;
     if (!current || current.status === 'removed' || seen.has(volume.id)) continue;
     if (current.lastCheckedAt && Date.now() - current.lastCheckedAt.getTime() < recentMs) continue;
-    await recordMissing(run, service, volume, current.url, 0);
+    await recordMissing(run, service, volume, current.url, 0, 'match');
     stats.missing += 1;
   }
+  await recordListed(run, service, stats.listed, Date.now() - started);
   return stats;
 };
 
@@ -212,7 +220,8 @@ const runLookup = async (
           result.entry,
           ctx.last,
           result.foundTitle,
-          `volume:${volume.id}:${result.entry.nativeId}`
+          `volume:${volume.id}:${result.entry.nativeId}`,
+          'extract'
         );
         stats.review += 1;
       }
@@ -315,7 +324,24 @@ export const runOnce = async (
         failed = true;
         error = String((err as Error)?.message || (err as Error)?.name || err);
         logError({ service: source.service, err }, 'source run failed');
-        if (!(err instanceof BudgetExhausted) && !(err instanceof SourceUnhealthy)) {
+        if (err instanceof BudgetExhausted) {
+          // A cut-off run leaves a trace in the failure log too, so a source that never finishes
+          // shows up as skipped runs instead of vanishing from the summary.
+          await checkModel
+            .create({
+              service: source.service,
+              step: 'fetch',
+              outcome: 'skipped',
+              message: error,
+              codeVersion: run.codeVersion,
+            })
+            .catch(recordErr =>
+              logError(
+                { service: source.service, err: recordErr },
+                'recording the cut-off run failed'
+              )
+            );
+        } else if (!(err instanceof SourceUnhealthy)) {
           await recordFailure(run, {
             service: source.service,
             step: stepOf(err),

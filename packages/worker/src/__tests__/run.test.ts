@@ -261,6 +261,18 @@ describe('catalog safety', () => {
     expect(await entry(ids.lead)).toMatchObject({ status: 'unverified' });
   });
 
+  it('leaves a skipped row when the time budget cuts a run off, and changes nothing', async () => {
+    const results = await runOnce({ sources: [fast(dcUniverseInfinite(base))], budgetMs: 0 });
+    expect(results['dc-universe-infinite']).toMatchObject({
+      error: expect.stringMatching(/stopped mid-listing/),
+    });
+    expect(await checkModel.findOne({ service: 'dc-universe-infinite' }).lean()).toMatchObject({
+      outcome: 'skipped',
+      step: 'fetch',
+    });
+    expect(await entry(ids.lead)).toMatchObject({ status: 'unverified' });
+  });
+
   it('waits a full interval after a block, at most a day after other failures', async () => {
     const hourAgo = new Date(Date.now() - 3_600_000);
     await jobModel.create({
@@ -399,8 +411,9 @@ describe('review proposals', () => {
 
   it('saves no page for a catalog proposal (the page is the whole listing)', async () => {
     await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
-    expect(await checkModel.findOne({ step: 'match' }).lean()).toMatchObject({ outcome: 'found' });
-    expect((await checkModel.findOne({ step: 'match' }).lean())?.artifacts).toBeUndefined();
+    const proposal = await checkModel.findOne({ step: 'match', message: /^review:/ }).lean();
+    expect(proposal).toMatchObject({ outcome: 'found' });
+    expect(proposal?.artifacts).toBeUndefined();
   });
 });
 

@@ -7,6 +7,7 @@ import { isDbConnected } from '@justreadcomics/shared-node/dist/db/conn';
 import { jobModel, JobRecord } from '@justreadcomics/shared-node/dist/model/catalog';
 import { logError } from '@justreadcomics/shared-node/dist/util/logger';
 import { authRouter } from './controllers/auth';
+import { opsRouter } from './controllers/ops';
 import { reviewRouter } from './controllers/review';
 import { volumesRouter } from './controllers/volumes';
 
@@ -72,6 +73,7 @@ app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: 30, skip: (req) => isRea
 app.use('/api/auth', authRouter);
 app.use('/api/volumes', volumesRouter);
 app.use('/api/review', reviewRouter);
+app.use('/api/ops/failure-log', opsRouter);
 
 // Client mistakes (bad JSON, a body over the limit) keep their 4xx; everything else is a logged 500.
 app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {

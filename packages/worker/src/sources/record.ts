@@ -64,19 +64,22 @@ const writeEntry = async (volume: VolumeRef, service: ServiceSlug, entry: Availa
   else volume.current = entry;
 };
 
+// `step` is 'extract' for a lookup's own check and 'match' for a catalog run's per-series result:
+// the catalog run itself is one check (recordListed), so success rates count runs, not series.
 export const recordFound = async (
   run: RunState,
   service: ServiceSlug,
   volume: VolumeRef,
   entry: CatalogEntry,
-  ms: number
+  ms: number,
+  step: CheckRecord['step'] = 'extract'
 ) => {
   const next = entryWhenFound(volume.current, { service, ...entry }, new Date());
   await checkModel.create({
     service,
     volumeId: volume.id,
     url: entry.url,
-    step: 'extract',
+    step,
     outcome: 'found',
     durationMs: ms,
     codeVersion: run.codeVersion,
@@ -93,14 +96,15 @@ export const recordMissing = async (
   service: ServiceSlug,
   volume: VolumeRef,
   url: string | undefined,
-  ms: number
+  ms: number,
+  step: CheckRecord['step'] = 'extract'
 ) => {
   const next = entryWhenMissing(volume.current, new Date());
   await checkModel.create({
     service,
     volumeId: volume.id,
     url,
-    step: 'extract',
+    step,
     outcome: 'not_found',
     durationMs: ms,
     codeVersion: run.codeVersion,
@@ -110,6 +114,17 @@ export const recordMissing = async (
   });
   if (next) await writeEntry(volume, service, next);
 };
+
+/** A catalog listing that completed cleanly: one success for the source's success rate. */
+export const recordListed = (run: RunState, service: ServiceSlug, listed: number, ms: number) =>
+  checkModel.create({
+    service,
+    step: 'fetch',
+    outcome: 'found',
+    message: `listed ${listed}`,
+    durationMs: ms,
+    codeVersion: run.codeVersion,
+  });
 
 /** A check that couldn't answer (a capped result list): logged, availability untouched. */
 export const recordInconclusive = (
@@ -183,7 +198,8 @@ const DECISION_MEMORY_MS = 90 * 24 * 3_600_000;
 /**
  * An uncertain match: logs the check and queues it for Mike instead of applying it. `reviewKey`
  * identifies the proposal across runs. Pass `page` only when it shows this one listing, not a whole
- * catalog page.
+ * catalog page. `step` is 'match' for catalog entries and 'extract' for a lookup (its own clean
+ * check, which counts toward the success rate).
  */
 export const proposeMatch = async (
   run: RunState,
@@ -192,7 +208,8 @@ export const proposeMatch = async (
   entry: CatalogEntry,
   page: LastPage | undefined,
   foundTitle?: string,
-  reviewKey = entry.nativeId
+  reviewKey = entry.nativeId,
+  step: CheckRecord['step'] = 'match'
 ) => {
   const decided = await reviewItemModel.exists({
     kind: 'new_match',
@@ -201,9 +218,22 @@ export const proposeMatch = async (
     status: { $in: ['accepted', 'rejected'] },
     reviewedAt: { $gte: new Date(Date.now() - DECISION_MEMORY_MS) },
   });
-  if (decided) return;
-
   const checkId = new Types.ObjectId();
+  if (decided) {
+    // Still a clean check (it counts toward the success rate), just not a new proposal.
+    await checkModel.create({
+      _id: checkId,
+      service,
+      volumeId: match.volume?.id,
+      url: entry.url,
+      step,
+      outcome: 'found',
+      message: `review: already decided (${match.reason})`,
+      codeVersion: run.codeVersion,
+    });
+    return;
+  }
+
   const artifacts = page
     ? await saveArtifacts(String(checkId), page).catch(err => {
         logWarn({ err, service }, 'saving review artifacts failed');
@@ -215,7 +245,7 @@ export const proposeMatch = async (
     service,
     volumeId: match.volume?.id,
     url: entry.url,
-    step: 'match',
+    step,
     outcome: 'found',
     message: `review: ${match.reason}`,
     codeVersion: run.codeVersion,

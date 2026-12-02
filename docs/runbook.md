@@ -58,6 +58,7 @@ source that's due, writes one `checks` row per attempt, and exits within 55 minu
   rules with `respectRobots: false` (the API sources do). Blocks are recorded, never worked
   around.
 - Costs: `docs/costs.md`.
+- Failures and how they get fixed: `docs/failure-review.md`.
 
 ## When something's down
 
