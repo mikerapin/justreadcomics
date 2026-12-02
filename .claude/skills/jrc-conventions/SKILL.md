@@ -1,6 +1,6 @@
 ---
 name: jrc-conventions
-description: JRC monorepo conventions — commit format, build order, import patterns, env config, deploy rules. Load when making commits, adding packages, touching Lambda code, or when conventions are unclear.
+description: JRC monorepo conventions — commit format, build order, import patterns, env config, deploy rules. Load when making commits, adding packages or worker sources, or when conventions are unclear.
 user-invocable: false
 ---
 
@@ -10,7 +10,7 @@ Conventional Commits, enforced by commitlint. Format: `<type>(<scope>): <subject
 
 - All lowercase, subject ≤72 chars total, no trailing period
 - Allowed types: `feat` `fix` `docs` `style` `refactor` `perf` `test` `build` `ci` `chore` `revert`
-- Scope = affected package (e.g. `scraper`, `client`, `server`, `common`, `lambda`)
+- Scope = affected package (e.g. `worker`, `client`, `server`, `common`, `shared-node`, `catalog`, `ops`)
 - **Never commit or push automatically.** Draft message → present to Mike → wait for explicit approval before `git commit`. Never run `git push` without instruction.
 
 ## Build Order
@@ -20,41 +20,41 @@ Conventional Commits, enforced by commitlint. Format: `<type>(<scope>): <subject
 ```bash
 npm run common          # build shared packages first
 npm run start:dev       # start all in dev mode
-nx test @justreadcomics/scraper   # test a specific package
-npx jest packages/scraper/src/__tests__/file.test.ts  # single test file
+nx test @justreadcomics/worker    # test a specific package
+npx jest packages/server/src/__tests__/file.test.ts      # single server test (Jest)
+npx vitest run packages/worker/src/__tests__/file.test.ts  # single worker test (Vitest)
 ```
 
 ## Import Pattern from @justreadcomics/common
 
-Package is built as CJS. Use default or namespace imports — named imports fail in some contexts:
+Package is built as CJS. From the package root, use default or namespace imports. Named imports from built subpaths (`@justreadcomics/common/dist/catalog`) work in Node and in the client when the subpath is in `optimizeDeps.include` in `packages/client/vite.config.ts`:
 
 ```typescript
 // ✓ correct
-import CommonTypes from '@justreadcomics/common';
 import * as CommonExports from '@justreadcomics/common';
+import { SERVICES, toTitleKey } from '@justreadcomics/common/dist/catalog';
 
 // ✗ avoid
-import { MARVEL_UNLIMITED_SERVICE_ID } from '@justreadcomics/common';
+import { SERVICES } from '@justreadcomics/common';
 ```
 
 ## Env Config
 
-Each backend package loads from `./config/.env.${NODE_ENV}.local`. `dotenv.config()` must stay at the top of `server.ts`, before any imports that need env vars. Required vars: `DATABASE_URL`, `TOKEN_KEY`, `MASS_IMPORT_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_BUCKET_NAME`.
+One env file per environment at the repo root (`.env.development`, `.env.production`; gitignored), loaded by `loadConfig` in `packages/shared-node/src/config.ts`, which throws naming missing keys. The API imports `src/env.ts` first; the worker calls `loadConfig` in `run.ts`. `.env.example` lists every key. Production values reach Fly only through `scripts/sync-fly-secrets.sh`.
 
 ## Packages
 
-| Package                       | Purpose                                          | Port |
-| ----------------------------- | ------------------------------------------------ | ---- |
-| `@justreadcomics/common`      | Shared types, constants, browser+node utils      | —    |
-| `@justreadcomics/shared-node` | Mongoose models, DB, auth middleware, S3, logger | —    |
-| `@justreadcomics/client`      | React SPA (Vite)                                 | 3000 |
-| `@justreadcomics/server`      | Express REST API                                 | 8090 |
-| `@justreadcomics/scraper`     | Express scraping (Puppeteer + Cheerio)           | 9090 |
-| `justreadcomics-lambda`       | AWS Lambda handlers (SAM)                        | —    |
+| Package                       | Purpose                                              | Port |
+| ----------------------------- | ---------------------------------------------------- | ---- |
+| `@justreadcomics/common`      | Catalog types, service list, name helpers            | —    |
+| `@justreadcomics/shared-node` | Config, models, availability rules, auth, S3, logger | —    |
+| `@justreadcomics/client`      | React SPA (Vite)                                     | 3000 |
+| `@justreadcomics/server`      | Express REST API                                     | 8090 |
+| `@justreadcomics/worker`      | Hourly availability runs; catalog migration          | —    |
 
-## Scraper Pattern
+## Worker Sources
 
-Each service has a file in `packages/scraper/src/scrape/` (mirrored in `packages/lambda/src/scrape/`). Three action types in `packages/scraper/src/actions/`: `search` (find + update or queue), `refresh` (re-fetch metadata), `indexed` (bulk import, mostly disabled). Use `initScraperPage` (Puppeteer) or `cleanSearch` from `scrape/util.ts`.
+Each service is an adapter in `packages/worker/src/sources/adapters/`, registered in `sources/index.ts`, with its slug in `SERVICES` (`packages/common/src/catalog.ts`). A catalog source lists the whole catalog (`list`); a lookup source checks one volume (`lookup`). Fetch only through the context (`ctx.fetchPage`, `ctx.renderPage`): it identifies JRC honestly, honors robots.txt, paces requests, and detects blocks. Never work around a block. Write availability only through `record.ts`. Test against saved pages in `src/__tests__/fixtures/`.
 
 ## Session Memory
 

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Just Read Comics is a utility for comic fans to discover where they can read the comics they want. Users search for a series and see which external services carry it — including subscription services (Marvel Unlimited, ComiXology Unlimited, DC Universe Infinite, Hoopla, Shonen Jump) and retailers (Amazon, Sweet Shop, Image, IDW, and others). The goal is to give readers a single place to answer "where can I read this?" without checking every service manually.
+Just Read Comics is a utility for comic fans to discover where they can read the comics they want. Users search for a series volume and see which services carry it, fully or partly, and on what terms (free, subscription, library, purchase) — subscription services (DC Universe Infinite, the Marvel Comics app, Kindle Unlimited), libraries (Hoopla, Libby), and stores (Kindle, Apple Books, Google Play Books, and others). The goal is to give readers a single place to answer "where can I read this?" without checking every service manually.
 
 This project is actively in progress.
 
@@ -12,14 +12,13 @@ This project is actively in progress.
 
 npm workspaces + Nx. Packages must be built in dependency order — `common` and `shared-node` always first, since all other packages import from their `dist/` output.
 
-| Package                       | Purpose                                                                | Port |
-| ----------------------------- | ---------------------------------------------------------------------- | ---- |
-| `@justreadcomics/common`      | Shared types, constants, browser+node utilities                        | —    |
-| `@justreadcomics/shared-node` | Node-only: Mongoose models, DB connection, auth middleware, S3, logger | —    |
-| `@justreadcomics/client`      | React SPA (Vite + React)                                               | 3000 |
-| `@justreadcomics/server`      | Express REST API                                                       | 8090 |
-| `@justreadcomics/scraper`     | Express scraping service (Puppeteer + Cheerio)                         | 9090 |
-| `justreadcomics-lambda`       | AWS Lambda handlers (AWS SAM)                                          | —    |
+| Package                       | Purpose                                                                                    | Port |
+| ----------------------------- | ------------------------------------------------------------------------------------------ | ---- |
+| `@justreadcomics/common`      | Browser-safe catalog types, the service list (`catalog.ts`), name helpers                  | —    |
+| `@justreadcomics/shared-node` | Node-only: config loader, Mongoose models, availability rules, auth middleware, S3, logger | —    |
+| `@justreadcomics/client`      | React SPA (Vite + React)                                                                   | 3000 |
+| `@justreadcomics/server`      | Express REST API                                                                           | 8090 |
+| `@justreadcomics/worker`      | Hourly availability runs (plain HTTP and headless Chrome), the 2023 catalog migration      | —    |
 
 ## Commands
 
@@ -33,14 +32,15 @@ npm run start:dev
 # Run all tests
 npm test
 
-# Watch mode for active development
-npm run test:watch
-
 # Run tests for a specific package
-nx test @justreadcomics/scraper
+nx test @justreadcomics/worker
 
 # Run a single test file
-npx jest packages/scraper/src/__tests__/myfile.test.ts
+npx jest packages/server/src/__tests__/volumes.test.ts      # server (Jest)
+npx vitest run packages/worker/src/__tests__/run.test.ts    # worker, shared-node, client (Vitest)
+
+# One worker run locally, in the production image
+docker compose --profile worker run --rm worker
 
 # Lint / format
 npm run lint
@@ -58,7 +58,7 @@ Required for the API: `DATABASE_URL`, `TOKEN_KEY`, `EMAIL`, `PASSWORD_HASH`, `AL
 
 ### CommonJS Imports from `@justreadcomics/common`
 
-When importing from `@justreadcomics/common`, use default imports or `import * as` syntax to avoid CJS compatibility issues:
+When importing from the package root `@justreadcomics/common`, use default imports or `import * as` syntax to avoid CJS compatibility issues. Named imports from built subpaths (`@justreadcomics/common/dist/catalog`) work in Node and in the client as long as the subpath is listed in `optimizeDeps.include` in `packages/client/vite.config.ts`:
 
 ```typescript
 // ✓ Good
@@ -66,7 +66,7 @@ import CommonTypes from '@justreadcomics/common';
 import * as CommonExports from '@justreadcomics/common';
 
 // ✗ Avoid
-import { MARVEL_UNLIMITED_SERVICE_ID } from '@justreadcomics/common';
+import { SERVICES } from '@justreadcomics/common';
 ```
 
 The package is built as CJS; named imports may fail in some contexts. Default or namespace imports are stable.
@@ -75,28 +75,19 @@ The package is built as CJS; named imports may fail in some contexts. Default or
 
 ### Data Flow
 
-The client talks to `server` for data (series, services, auth, queue management). The admin UI in the client triggers scrape operations against the `scraper` service. The scraper then updates MongoDB directly and uploads series images to S3.
+The client reads volumes and availability from `server` (`/api/volumes`) and admins work the review queue there (`/api/review`). The worker (`packages/worker`) runs hourly on a Fly scheduled machine: each source checks services and writes `checks` rows and availability through the rules in `packages/shared-node/src/catalog/availability.ts`. Nothing else writes availability except accepting a review item. Production setup and recovery: `docs/runbook.md`; costs: `docs/costs.md`; failures and fixes: `docs/failure-review.md`.
 
 ### Key Domain Concepts
 
-- **Series**: A comic series (`comic_series` collection), uniquely indexed by `seriesName`. Each series has a `services` subdocument array mapping service IDs to the URL of that series on the service.
-- **Service IDs**: Hardcoded MongoDB ObjectId constants in `packages/common/src/const.ts` (e.g. `CORPO_SERVICE_ID`, `MARVEL_UNLIMITED_SERVICE_ID`). These are fixture IDs from the production DB.
-- **Queue**: When a scraper finds a potential match but the string distance exceeds the threshold, the result is saved to a queue for admin review instead of auto-applying.
-- **User Queue**: Separate from the admin queue — tracks user-submitted series edit suggestions.
+- **Volume**: a series volume (`volumes` collection in database `jrc`), for example "Saga (2012)": `title`, `titleKey` (groups volumes of one title), `slug`, `startYear`. `/series/:id/:slug` is its page.
+- **Services**: defined in code (`SERVICES` in `packages/common/src/catalog.ts`); a slug is the only allowed `availability` key.
+- **Availability**: one entry per volume per service: `listed` (shown), `unverified` (a 2023 lead, hidden), or `removed` (hidden), with terms (free, subscription, library, purchase), coverage (full, partial, unknown), issue counts, and the link. Only a clean check changes it; two clean misses remove a listed entry; a failed check never touches it.
+- **Checks**: one row per attempt (the failure log, kept 60 days), with a failure type and a grouping signature; failures save the page the source saw.
+- **Review queue** (`review_items`): uncertain matches from checks and reader reports. Accepting applies the listing (creating the volume if needed); rejecting logs a `wrong_match` failure.
 
-### Scraper Pattern
+### Worker sources
 
-Each service has a file in `packages/scraper/src/scrape/` (and mirrored in `packages/lambda/src/scrape/`). Scrapers use either Puppeteer (for JS-heavy pages) or Cheerio (for static HTML). `scrape/util.ts` provides `initScraperPage` (Puppeteer) and `cleanSearch` (strips parentheses from titles before searching).
-
-The three scraper action types in `packages/scraper/src/actions/`:
-
-- **search** (`search.ts`): Looks up a series by name on a service; if found and distance is within threshold, updates the series directly; otherwise queues for review.
-- **refresh** (`refresh.ts`): Re-fetches metadata (description, credits, image) from a service URL that's already stored on a series.
-- **indexed** (`indexed.ts`): Bulk-scrapes a service's own series index (one-time mass import, mostly disabled).
-
-### Auth
-
-JWT-based. `verifyTokenMiddleware` in `shared-node` validates the `Authorization: Bearer` token against `TOKEN_KEY` (403 without a header, 401 for a bad or role-less token). Tokens carry `sub` and `role`; admin routes use `adminOnly` (`verifyTokenMiddleware` plus `requireRole('admin')`), which leaves room for contributor roles.
+Each service is an adapter in `packages/worker/src/sources/adapters/`: a **catalog** source lists the service's whole catalog (the DC sitemap) and the run matches entries to volumes; a **lookup** source searches one volume at a time (Apple Books, Google Play Books), about 50 an hour, oldest first. Requests identify as `JustReadComicsBot`, honor robots.txt, pace per host, and never work around a block. Pages that need JavaScript go through `ctx.renderPage` (headless Chrome via `packages/worker/src/browser.ts`, which always closes the browser and caps each item).
 
 ## Git Workflow
 
@@ -133,14 +124,9 @@ Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`
 
 Tests live in `src/__tests__/` in each package.
 
-- **Client** — Vitest + jsdom. Config in `packages/client/vite.config.ts`. Run with `npm run test --workspace=@justreadcomics/client`.
-- **Server** — Jest + ts-jest. Config in `packages/server/jest.config.ts`.
-- **Scraper** — Jest + ts-jest with a 30s timeout (Puppeteer is slow). Run with `nx test @justreadcomics/scraper`.
+- **Client** — Vitest + jsdom. Config in `packages/client/vite.config.ts`.
+- **Server** — Jest + ts-jest, against an in-memory MongoDB (`mongodb-memory-server`). Config in `packages/server/jest.config.ts`.
+- **Worker** — Vitest. The run loop runs end to end against an in-memory MongoDB and a local stand-in server; browser tests run where Chrome is installed (`npx puppeteer browsers install chrome-headless-shell`) and skip elsewhere. CI runs a Chrome launch check inside the worker image. Fixtures marked synthetic in `fixtures/README.md` should be replaced with real saved pages.
+- **shared-node** — Vitest.
 
 All packages import from `@justreadcomics/common/dist/` and `@justreadcomics/shared-node/dist/`, so those packages must be built (`npm run common`) before running tests.
-
-To run a single scraper or server test file:
-
-```bash
-npx jest packages/scraper/src/__tests__/myfile.test.ts
-```
