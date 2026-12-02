@@ -83,7 +83,7 @@ If you add new `@justreadcomics/common/dist/*` sub-path imports in the client, a
 
 **nx 24:** `nx migrate` detects AI agents and starts an agent-driven run that creates its own git commits; run it with `--agentic=false` and no `--create-commits`. Non-TTY output hides per-task logs; add `--output-style=static`.
 
-**Deploy runtime is Node 18** in `buildspec.yml` and `template.yml`, below what puppeteer 25 (≥22.12), vite 8 (≥20.19), and react-router 7 (≥20) require.
+**Deploy runtime is Node 18** in `buildspec.yml` and `template.yml`, below what puppeteer 25 (≥22.12), vite 8 (≥20.19), and react-router 7 (≥20) require. `ci.yml` sits at the repo root, not `.github/workflows/`, so GitHub never runs it.
 
 **cheerio pinned to exact `1.0.0`** in scraper — do NOT add caret or upgrade without confirming Node ≥ 20. `^1.0.0-rc.12` resolves to `1.2.0` which crashes on Node 18.
 
@@ -107,7 +107,7 @@ Before touching search/scrape logic in `packages/scraper/src/`, check that these
 
 ## npm vulnerability status (2026-12-02)
 
-`npm audit` on `v2` reports 0. Dependabot scans `main`, so its alerts close when `v2` merges there. Details and pre-existing follow-ups in `.claude/memory/project_vuln_backlog.md`.
+`npm audit --prefer-offline=false` on `v2` reports 0. Dependabot scans `main`, so its alerts close when `v2` merges there. Details and pre-existing follow-ups in `.claude/memory/project_vuln_backlog.md`.
 
 ## Commit conventions
 

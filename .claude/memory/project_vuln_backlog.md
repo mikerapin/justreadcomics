@@ -37,11 +37,13 @@ Dependabot scans `main` only, so its 264 open alerts stay open until `v2` merges
 - **nx 24's `nx migrate` detects AI agents** and switches to an agent-driven run that creates git commits on its own. Run it with `--agentic=false` and without `--create-commits`.
 - **nx 24 hides per-task logs** in non-TTY output. Add `--output-style=static`.
 
-## Open follow-ups (pre-existing, not vulnerabilities)
+## Open follow-ups (not vulnerabilities)
 
-1. **Deploy runtime is Node 18** in `buildspec.yml` and `template.yml`, but puppeteer 25 needs Node ≥22.12, vite 8 ≥20.19, and react-router 7 ≥20. This predates the 2026-12-02 pass.
+1. **Deploy runtime is Node 18** in `buildspec.yml` and `template.yml`, but puppeteer 25 needs Node ≥22.12, vite 8 ≥20.19, and react-router 7 ≥20. vite 8 and puppeteer 25 already required newer Node before the 2026-12-02 pass; react-router 7 and nx 24 came in with it. `ci.yml` (also Node 18) sits at the repo root, not `.github/workflows/`, so GitHub never runs it.
 2. **`packages/lambda` build fails** on imports from `@justreadcomics/common/dist/{model,s3,util}` paths that don't exist. Its test script points at a `node_modules/jest` path that isn't there.
 3. **Two scraper suites fail to load** (`actions/mass.test.ts`, `actions/indexed.test.ts`): puppeteer 25 is ESM-only and these suites import it unmocked.
 4. **`common` and `shared-node` test scripts exit 1** (`"no test specified"`), so `npm test` always exits non-zero.
 5. **`npm run lint` reports ~4,100 problems**: about 3,750 come from `dist/` and `coverage/` output that the root lint script doesn't ignore, and about 350 are in source. The pre-commit hook lints only staged files, so touching a file can mean fixing its old lint errors first.
 6. **`@testing-library` 13 → 16** is no longer a security item (its nested minimatch is gone) but is still outdated.
+7. **Creating a service doesn't navigate to it.** `AdminServiceEdit.tsx` calls `redirectDocument()` in a submit handler; that only builds a `Response` for loaders and actions, so the URL stays `/admin/service/new` and a second submit creates a duplicate. Use `useNavigate()`.
+8. **`AdminTemplate.tsx` prints the auth token** on any admin page opened with `?token=` in the URL. Remove it or gate it to dev builds.
