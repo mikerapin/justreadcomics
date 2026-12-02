@@ -11,16 +11,15 @@
   "author": "Mike Rapin",
   "license": "ISC",
   "dependencies": {
-    "@justreadcomics/common": "1.0.0",
     "dotenv": "^16.3.1",
-    "mongoose": "^8.0.3",
+    "mongoose": "^8.24.12",
     "typescript": "^5.3.3"
   },
   "devDependencies": {
-    "@typescript-eslint/eslint-plugin": "^6.16.0",
-    "@typescript-eslint/parser": "^6.16.0",
+    "@typescript-eslint/eslint-plugin": "^8.30.1",
+    "@typescript-eslint/parser": "^8.30.1",
     "dotenv-cli": "^7.3.0",
-    "eslint": "^8.56.0",
+    "eslint": "^8.57.0",
     "eslint-config-prettier": "^9.1.0",
     "eslint-plugin-prettier": "^5.1.2",
     "nodemon": "^3.0.2",

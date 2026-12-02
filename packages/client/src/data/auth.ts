@@ -1,9 +1,12 @@
-import { authFetch } from './fetch';
 import { API_BASE_URL, USER_TOKEN_LOCAL_STORAGE_ID } from '../static/const';
 
-export const authenticate = async () => {
-  const res = await authFetch(new URL(`${API_BASE_URL}/auth/me`));
+import { authFetch } from './fetch';
 
+export const authenticate = async () => {
+  const token = window.localStorage.getItem(USER_TOKEN_LOCAL_STORAGE_ID);
+  if (!token) return null;
+
+  const res = await authFetch(new URL(`${API_BASE_URL}/auth/me`));
   if (res.status === 200) {
     return window.localStorage.getItem(USER_TOKEN_LOCAL_STORAGE_ID);
   } else {
@@ -29,7 +32,7 @@ export const loginFetch = async (loginForm: { username: string; password: string
     }
     window.localStorage.setItem(USER_TOKEN_LOCAL_STORAGE_ID, data.token);
     return true;
-  } catch (e: any) {
+  } catch (e: unknown) {
     return false;
   }
 };

@@ -1,14 +1,16 @@
-import { Outlet, useLocation } from 'react-router-dom';
 import React from 'react';
-import Header from '../components/Header';
 import { Helmet } from 'react-helmet-async';
-import { ComingSoon } from './ComingSoon';
+import { Outlet, useLocation } from 'react-router-dom';
+
 import Footer from '../components/Footer';
+import Header from '../components/Header';
+
+import { ComingSoon } from './ComingSoon';
 
 export default function PageTemplate() {
   const location = useLocation();
 
-  const hideSite = process.env.NODE_ENV === 'production' && !location.search.includes('cool_guy_override');
+  const hideSite = import.meta.env.PROD && !location.search.includes('cool_guy_override');
 
   return (
     <>
