@@ -19,7 +19,9 @@ authRouter.post('/login', async (req: Request, res: Response) => {
     return;
   }
 
-  const valid = username === process.env.EMAIL && (await bcrypt.compare(password, process.env.PASSWORD_HASH as string));
+  // Always compare, so a wrong email takes as long as a wrong password and doesn't reveal the right one.
+  const passwordOk = await bcrypt.compare(password, process.env.PASSWORD_HASH as string);
+  const valid = passwordOk && username === process.env.EMAIL;
   if (!valid) {
     logWarn({ reason: username === process.env.EMAIL ? 'bad password' : 'unknown user' }, 'login failed');
     res.status(401).json({ msg: 'Invalid Credentials' });

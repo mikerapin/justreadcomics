@@ -1,0 +1,20 @@
+{
+  "name": "@justreadcomics/worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "launch-check": "node dist/launch-check.js"
+  },
+  "dependencies": {
+    "@justreadcomics/common": "1.0.0",
+    "@justreadcomics/shared-node": "1.0.0",
+    "puppeteer": "25.19.0",
+    "mongoose": "^8.24.12"
+  },
+  "devDependencies": {
+    "vitest": "4.1.12"
+  }
+}
