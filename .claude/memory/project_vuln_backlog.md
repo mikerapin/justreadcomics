@@ -47,4 +47,14 @@ Dependabot scans `main` only, so its 264 open alerts stay open until `v2` merges
 6. **`@testing-library` 13 → 16** is no longer a security item (its nested minimatch is gone) but is still outdated.
 7. **Creating a service doesn't navigate to it.** `AdminServiceEdit.tsx` calls `redirectDocument()` in a submit handler; that only builds a `Response` for loaders and actions, so the URL stays `/admin/service/new` and a second submit creates a duplicate. Use `useNavigate()`.
 8. **`AdminTemplate.tsx` prints the auth token** on any admin page opened with `?token=` in the URL. Remove it or gate it to dev builds.
-9. **CodeBuild leftovers:** `aws s3 sync` runs without `--delete`, so the old CRA `static/*` files stay in the bucket (clean them once by hand; `--delete` would break lazy chunks for open tabs). `cache: paths: node_modules` caches nothing, because the build moves `node_modules` away; cache `.npm-cache` instead.
+9. **Fix before the API takes traffic** (deferred from the 2026-12-02 reviews of `main` and `v2`):
+   - `authLimiter` covers `/auth/me`, which the client calls on every render, so admins lock themselves out; limit only `POST /auth/login`, and give the `useAdmin`/`useSubmitter` effects `[]` deps.
+   - No `trust proxy`, so behind a proxy every visitor shares one rate-limit bucket; `writeLimiter` also covers public GETs.
+   - `authFetch` redirects any 401 to `/a/login`, including the `/auth/me` probe on public series pages.
+   - `POST /auth/login` with no body or a non-string password returns 500 (`bcrypt.compare` throws).
+   - `user-queue` reads `res.locals.auth.sub`, which older tokens lack; fall back to `username`.
+   - `isAllowedImageHost` matches with `endsWith` and no dot boundary, and accepts any `*.s3.amazonaws.com` bucket.
+   - `verifyTokenMiddleware` answers 401 when `TOKEN_KEY` is unset (logs admins out silently); `/auth/login` throws an unlogged 500 then.
+   - A missing `Authorization` header becomes the string `'undefined'`, so it gets 401 instead of 403 (`/auth/me` and the middleware).
+   - `keyChecker` compares keys with `!==`; use `crypto.timingSafeEqual` before re-enabling the `/mass` routes.
+10. **CodeBuild leftovers:** `aws s3 sync` runs without `--delete`, so the old CRA `static/*` files stay in the bucket (clean them once by hand; `--delete` would break lazy chunks for open tabs). `cache: paths: node_modules` caches nothing, because the build moves `node_modules` away; cache `.npm-cache` instead.
