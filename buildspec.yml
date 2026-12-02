@@ -3,7 +3,7 @@ version: 0.2
 phases:
   install:
     runtime-versions:
-      nodejs: 18
+      nodejs: 22
     on-failure: ABORT
     commands:
       - API_ZIP_KEY=$COMMIT_ID-api.zip
@@ -11,14 +11,19 @@ phases:
   build:
     on-failure: ABORT
     commands:
-      # Build the front-end and the back-end
-      - npm run build
+      # Build the front-end and the back-end. Not `npm run build`: it also builds lambda, which doesn't compile.
+      - npm run common
+      - npx nx run-many -t build -p @justreadcomics/client @justreadcomics/server --output-style=static
       # Push FE to S3 (variable is defined in the CodeBuild Environment settings)
-      - aws s3 sync packages/client/build/ s3://$AWS_S3_BUCKET_NAME
+      - aws s3 sync packages/client/dist/ s3://$AWS_S3_BUCKET_NAME
       # Invalidate cloudfront caches to immediately serve the new front-end files (variable is defined in the CodeBuild Environment settings)
-      - aws cloudfront create-invalidation --distribution-id $AWS_CLOUDFRONT_DISTRO --paths "/index.html" "/static/*"
+      - aws cloudfront create-invalidation --distribution-id $AWS_CLOUDFRONT_DISTRO --paths "/index.html" "/assets/*"
       - rm -rf packages/server/node_modules
       - mv node_modules packages/server
+      # Workspace packages are relative symlinks into packages/, which the server artifact doesn't include.
+      # Swap the two the server imports for real copies, and drop the rest.
+      - rm packages/server/node_modules/@justreadcomics/*
+      - cp -R packages/common packages/shared-node packages/server/node_modules/@justreadcomics/
 artifacts:
   type: zip
   base-directory: 'packages/server'
