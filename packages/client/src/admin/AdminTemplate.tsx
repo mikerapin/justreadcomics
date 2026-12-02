@@ -10,7 +10,7 @@ import { AdminHeader } from './AdminHeader';
 
 export const AdminTemplate = () => {
   const [params] = useSearchParams();
-  const authPromise = useLoaderData() as boolean;
+  const authPromise = useLoaderData() as string | null;
   return (
     <>
       <Helmet>
