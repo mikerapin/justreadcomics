@@ -107,6 +107,7 @@ describe('GET /auth/me', () => {
   });
 
   it('responds with 500 when TOKEN_KEY is unset', async () => {
+    delete process.env.TOKEN_KEY;
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const app = load();
     const res = await request(app).get('/auth/me').set('Authorization', 'Bearer abc').timeout(2000);
