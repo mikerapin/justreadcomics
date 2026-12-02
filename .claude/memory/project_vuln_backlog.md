@@ -1,91 +1,47 @@
 ---
 name: project-vuln-backlog
-description: npm audit vulnerability backlog — updated 2026-05-21 after major dep upgrade session
+description: npm audit and Dependabot status — cleared to 0 on v2 on 2026-12-02; open follow-ups that the upgrade pass surfaced
 metadata:
   type: project
 ---
 
-## Session summary (2026-05-21)
+## Status (2026-12-02)
 
-Started at 74 vulns, ended at 9. 8 commits landed on `v2`.
+`npm audit --prefer-offline=false` on `v2`: **0 vulnerabilities** (was 118).
 
-| Upgrade                      | Commit    | Vulns fixed                                                    |
-| ---------------------------- | --------- | -------------------------------------------------------------- |
-| nx 18→22                     | `159b653` | lerna/nx chain                                                 |
-| vite 5→8 + vitest 1→4        | `f7800a4` | esbuild chain                                                  |
-| puppeteer 21→25              | `03a68d0` | tar-fs chain                                                   |
-| scraper tsconfig fix         | `703c0fb` | pre-existing bug                                               |
-| npm audit fix (non-breaking) | —         | fast-xml-parser, undici, fast-uri, diff, body-parser, tmp, ajv |
-| lerna 8→9                    | `62b5bf7` | tar / js-yaml / sigstore chain                                 |
+Dependabot scans `main` only, so its 264 open alerts stay open until `v2` merges to `main`. Every alert was checked against the `v2` lockfile: 85 are for packages `v2` no longer has (the CRA client lockfile, the stale server/lambda lockfiles, lerna's tree), and 179 are at patched versions. None are still vulnerable on `v2`. Dependabot's open PRs against `main` (#24–#41) are superseded the same way PR #17 was in May.
 
----
+## How it was cleared (2026-12-02, one commit each)
 
-## Remaining 9 vulnerabilities (as of 2026-05-21)
+| Commit    | Change                                                                | Why                                                                                     |
+| --------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `7a55ba6` | Sync root lockfile with package.json                                  | Committed lockfile was out of sync; `npm ci` would refuse it                            |
+| `9201e54` | Add `../../node_modules/@types` to server/scraper typeRoots           | Hoisted `@types/jest` was invisible; server build and every server/scraper suite failed |
+| `6a8f06c` | mongoose 8.0.3 → 8.24.12                                              | Critical sanitizeFilter bypass, prototype pollution                                     |
+| `98b8cb3` | multer 1.4.5-lts → 2.5.0                                              | DoS and file-size-limit bypass; API unchanged for our usage                             |
+| `b0691bb` | nx 22.7.2 → 22.7.12                                                   | Command injection, socket exposure, path traversal                                      |
+| `c0ff697` | Remove lerna + lerna.json                                             | Unused; carried critical handlebars and tar, plus sigstore/pacote chains                |
+| `e2695da` | Add `eslint-import-resolver-typescript`                               | Config referenced it but it was never installed; pre-commit hook failed on any .ts file |
+| `2e71210` | Turn off import/default, namespace, no-named-as-default-member for TS | False positives once the resolver loads; tsc already checks these                       |
+| `4596fb9` | Nest `<Await>` render function as children                            | `react/no-children-prop` blocked the hook                                               |
+| `e0de797` | react-router-dom 6 → 7.18.7                                           | Open-redirect fix has no 6.x backport; one cast fix in AdminTemplate                    |
+| `918653b` | puppeteer 25.0.4 → 25.19.0                                            | zod 4.6.7 via chromium-bidi; drops ip-address, extract-zip, tar-fs chains               |
+| `7adfdc0` | vitest + coverage-v8 → 4.1.12 (vite → 8.4.1)                          | Vitest mocker advisories; must move together or coverage-v8 can't load                  |
+| `061f5aa` | `npm audit fix`                                                       | In-range transitive fixes (proxy-addr, body-parser, qs, ws, undici, …)                  |
+| `8c07a13` | Remove `packages/server` and `packages/lambda` lockfiles              | Ignored by npm workspaces; Dependabot scanned them as live                              |
+| `4fbdd57` | nx 22 → 24.1.0                                                        | nx 22 pins vulnerable axios, follow-redirects, minimatch, smol-toml                     |
 
-### HIGH — @typescript-eslint cascade (6 vulns)
+## Gotchas learned
 
-**Packages:** `@typescript-eslint/eslint-plugin`, `@typescript-eslint/parser`, `@typescript-eslint/type-utils`, `@typescript-eslint/typescript-estree`, `@typescript-eslint/utils`, `minimatch`
+- **`.npmrc` sets `prefer-offline=true` with a repo-local `.npm-cache`.** npm resolves versions from cached packuments, so `npm view`, `npm install`, and `npm audit` see the registry as it was when the cache was filled. Pass `--prefer-offline=false` for any upgrade or audit work.
+- **nx 24's `nx migrate` detects AI agents** and switches to an agent-driven run that creates git commits on its own. Run it with `--agentic=false` and without `--create-commits`.
+- **nx 24 hides per-task logs** in non-TTY output. Add `--output-style=static`.
 
-**Root cause:** `@testing-library/react@13.4.0` + `@testing-library/jest-dom@5.17.0` require `@types/node@^18.x`. npm installs `@types/node@18.x` locally in the client package, which creates a peer dep conflict — npm falls back to installing `@typescript-eslint@6.21.0` locally (incompatible with the hoisted `@typescript-eslint@8.30.1`). `@typescript-eslint@6.x` brings in a vulnerable `minimatch@9.0.0–9.0.6`.
+## Open follow-ups (pre-existing, not vulnerabilities)
 
-**Risk:** Linting-only. Zero production blast radius. Exploitation requires crafting malicious glob patterns inside the lint process.
-
-**Fix:** Upgrade in `packages/client/package.json`:
-
-- `@testing-library/react`: `^13.4.0` → `^16.0.0`
-- `@testing-library/jest-dom`: `^5.17.0` → `^6.0.0`
-- `@testing-library/user-event`: `^13.5.0` → `^14.0.0`
-
-Tackle as a dedicated session — these have their own breaking changes between major versions.
-
----
-
-### MODERATE — brace-expansion via nx@22.7.2 (1 vuln)
-
-**Package:** `brace-expansion@5.0.2–5.0.5` bundled inside `nx@22.7.2`
-
-**CVE:** Large numeric range defeats documented `max` DoS protection (GHSA-jxxr-4gwj-5jf2)
-
-**Root cause:** nx@22.7.2 ships with vulnerable brace-expansion. The only available fix is downgrading to `nx@22.6.5` — we don't want that.
-
-**Risk:** Build-tool only (nx internals). Not in production runtime. No safe upgrade path exists as of 2026-05-21.
-
-**Fix:** Wait for nx to release a patch with brace-expansion ≥5.0.6. Check periodically with `npm outdated nx`.
-
----
-
-### MODERATE — yaml / js-yaml via nx chain (2 vulns)
-
-**Packages:** `yaml@2.0.0–2.8.2`, `js-yaml@4.0.0–4.1.0`
-
-**CVEs:** yaml stack overflow via deeply nested collections; js-yaml prototype pollution in merge
-
-**Root cause:** Both are transitive deps of nx and its lerna sub-dependencies. `npm audit fix` reports these as fixable but loops — the fix requires force-installing an older nx (which we don't want).
-
-**Risk:** Build-tool only. Not in production runtime.
-
-**Fix:** Same as brace-expansion — wait for nx patch, or revisit after nx releases a new minor.
-
----
-
-## Deferred upgrades (out of scope, tracked for future sessions)
-
-### react-router-dom v6 → v7
-
-**Vuln:** XSS via open redirect in `@remix-run/router ≤1.23.1` (GHSA-2w69-qvjg-hvjx) — HIGH severity
-
-**Why deferred:** React Router v7 is a major rewrite. Requires dedicated migration work (new file-based routing API, loader/action patterns). Not a drop-in upgrade.
-
-**Fix path:**
-
-1. Read React Router v7 migration guide
-2. Update `packages/client/package.json`: `react-router-dom@^6.17.0` → `^7.0.0`
-3. Migrate route definitions, loaders, and any RR6-specific APIs in `packages/client/src/`
-
----
-
-## Priority order for next session
-
-1. **@testing-library 13→16** — fixes 6 HIGH vulns, low blast radius (test code only)
-2. **react-router-dom v6→v7** — fixes 1 HIGH vuln, moderate migration effort
-3. **nx patch watch** — passive; check `npm outdated nx` monthly
+1. **Deploy runtime is Node 18** in `buildspec.yml` and `template.yml`, but puppeteer 25 needs Node ≥22.12, vite 8 ≥20.19, and react-router 7 ≥20. This predates the 2026-12-02 pass.
+2. **`packages/lambda` build fails** on imports from `@justreadcomics/common/dist/{model,s3,util}` paths that don't exist. Its test script points at a `node_modules/jest` path that isn't there.
+3. **Two scraper suites fail to load** (`actions/mass.test.ts`, `actions/indexed.test.ts`): puppeteer 25 is ESM-only and these suites import it unmocked.
+4. **`common` and `shared-node` test scripts exit 1** (`"no test specified"`), so `npm test` always exits non-zero.
+5. **`npm run lint` reports ~4,100 problems**: about 3,750 come from `dist/` and `coverage/` output that the root lint script doesn't ignore, and about 350 are in source. The pre-commit hook lints only staged files, so touching a file can mean fixing its old lint errors first.
+6. **`@testing-library` 13 → 16** is no longer a security item (its nested minimatch is gone) but is still outdated.

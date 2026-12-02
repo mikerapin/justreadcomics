@@ -46,7 +46,7 @@ npm run common              # build common + shared-node (required first)
 npm run start:dev           # start all packages in dev mode
 npm run build               # build all packages
 npm run test                # run all tests via nx
-npm audit                   # check vulnerabilities (9 remaining as of 2026-05-21)
+npm audit --prefer-offline=false  # check vulnerabilities (see status below)
 ```
 
 ## Environment variables
@@ -77,7 +77,13 @@ If you add new `@justreadcomics/common/dist/*` sub-path imports in the client, a
 
 ## Known constraints and gotchas
 
-**TypeScript pinned to `5.8.x` — do NOT upgrade to 5.9+.** `@typescript-eslint@8.30.1` declares `peerDependencies: { typescript: ">=4.7.4 <5.9.0" }`. Upgrading TypeScript to 5.9.x causes an ERESOLVE that falls back to installing `@typescript-eslint@6.x` locally, which reintroduces vulnerable `minimatch@9.0.x`.
+**TypeScript range is bounded by `@typescript-eslint`.** 8.74 declares `peerDependencies: { typescript: ">=4.8.4 <6.1.0" }`. Check its peer range before moving TypeScript past 6.0: an ERESOLVE makes npm fall back to a nested older `@typescript-eslint`, which brings back vulnerable `minimatch`.
+
+**`.npmrc` sets `prefer-offline=true` with a repo-local `.npm-cache`.** npm then resolves from cached package metadata, so `npm view`, `npm install`, and `npm audit` can see a months-old registry. Pass `--prefer-offline=false` for upgrade or audit work.
+
+**nx 24:** `nx migrate` detects AI agents and starts an agent-driven run that creates its own git commits; run it with `--agentic=false` and no `--create-commits`. Non-TTY output hides per-task logs; add `--output-style=static`.
+
+**Deploy runtime is Node 18** in `buildspec.yml` and `template.yml`, below what puppeteer 25 (≥22.12), vite 8 (≥20.19), and react-router 7 (≥20) require.
 
 **cheerio pinned to exact `1.0.0`** in scraper — do NOT add caret or upgrade without confirming Node ≥ 20. `^1.0.0-rc.12` resolves to `1.2.0` which crashes on Node 18.
 
@@ -99,11 +105,9 @@ Before touching search/scrape logic in `packages/scraper/src/`, check that these
 - Credits normalization for corpo scraper
 - DC, Shonen Jump, Hoopla refresh routes (commented out in `scraper.ts`)
 
-## npm vulnerability status (2026-05-21)
+## npm vulnerability status (2026-12-02)
 
-9 remaining (0 critical, 6 high devtool-only, 3 moderate build-tool-only). Full analysis in `.claude/memory/project_vuln_backlog.md`.
-
-Next: `@testing-library` 13→16 (fixes 6 high), then `react-router-dom` v6→v7.
+`npm audit` on `v2` reports 0. Dependabot scans `main`, so its alerts close when `v2` merges there. Details and pre-existing follow-ups in `.claude/memory/project_vuln_backlog.md`.
 
 ## Commit conventions
 
