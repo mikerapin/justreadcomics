@@ -1,5 +1,6 @@
 import type { Page } from 'puppeteer';
 
+import { decodeEntities } from '../html.js';
 import { PageChangedError, type CatalogEntry, type CatalogSource } from '../types.js';
 
 // The Marvel Comics app (WEBTOON's replacement for Marvel Unlimited, launched 2026-11) lists its whole
@@ -16,15 +17,6 @@ const MIN_SERIES = 200;
 const OLDEST_YEAR = 1939;
 // Thousands of series at about 20 per scroll: allow up to 25 minutes for the one page.
 const LISTING_MS = 25 * 60_000;
-
-const decode = (text: string) =>
-  text
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
-    .replace(/&quot;/g, '"')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
 
 /** "2026 - Present" -> { startYear: 2026 }, "1999 - 2013" -> both, "2024" -> start only. */
 export const parseYears = (text = ''): { startYear?: number; endYear?: number } => {
@@ -47,7 +39,7 @@ export const parseSeriesList = (
       inner.match(new RegExp(`class="[^"]*_${name}"[^>]*>([^<]*)<`))?.[1]?.trim();
     const title = field('title');
     if (!title) continue;
-    const name = decode(title);
+    const name = decodeEntities(title);
     if (NOT_A_SERIES.test(name)) continue;
     const { startYear, endYear } = parseYears(field('subtitle'));
     const issues = Number(field('subtitleSecondary')?.match(/^(\d+)\s+issues?$/i)?.[1]);

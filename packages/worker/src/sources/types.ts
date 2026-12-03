@@ -81,6 +81,12 @@ export interface CatalogSource {
   /** The service's stable ID inside one of its URLs, to match stored links. */
   nativeIdFromUrl?: (url: string) => string | undefined;
   list(ctx: SourceContext): AsyncIterable<CatalogEntry>;
+  /**
+   * For a listing not yet linked by the service's ID: reads the service's own page for it, for a
+   * better title and year than the listing gives. Undefined when the page is gone: the run skips
+   * the entry (still counted as listed, never matched or reviewed).
+   */
+  describe?(entry: CatalogEntry, ctx: SourceContext): Promise<CatalogEntry | undefined>;
 }
 
 /**

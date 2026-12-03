@@ -36,8 +36,14 @@ screens (`4534573`), worker (`899bfd8`), failure log (`3a30b31`). Nothing is pus
   the adapter checks. It peaks at 1.33 GiB, so the worker is 2 GB (killed at 1 GB). Against the
   2023 catalog the first run confirms 3,490 volumes, adds 1,322 series JRC lacked, and queues 320
   for review (mostly the catalog's off-by-one years and the app's own duplicate titles).
-- **Still unverified against live sites:** the DC sitemap, Apple, and Google adapters (synthetic
-  fixtures, `packages/worker/src/__tests__/fixtures/README.md`). Hoopla, Libby, Kindle, VIZ,
+- **DC Universe Infinite** (verified live 2026-12-03): the sitemap lists 2,058 series by URL only,
+  so for any series not yet linked by UUID the worker reads its page once (server-rendered
+  schema.org `ComicSeries`: real name, start date); a 404 there means gone, which happens to about
+  1 in 90 sitemap entries. On the 2023 catalog the first run confirms 1,783 links, retires 174
+  leads the sitemap dropped, adds 256 series, and queues 17 for review (mostly 2023 DC volumes
+  with no year); it takes about 9 minutes, later runs under a minute.
+- **Still unverified against live sites:** the Apple and Google adapters (synthetic fixtures,
+  `packages/worker/src/__tests__/fixtures/README.md`). Hoopla, Libby, Kindle, VIZ,
   Webtoon, GlobalComix, Sweet Shop, and Silver Sprocket have no adapter yet. Hoopla notes: search
   (`/search?q=`) and title pages are allowed by robots.txt; series pages are server-rendered with
   each trade's issue range; its sitemaps don't separate comics from other media.

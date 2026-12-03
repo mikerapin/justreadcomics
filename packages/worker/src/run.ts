@@ -41,6 +41,7 @@ import {
 } from './sources/record.js';
 import {
   PageChangedError,
+  type CatalogEntry,
   type CatalogSource,
   type LookupSource,
   type Source,
@@ -114,14 +115,44 @@ const runCatalog = async (
   ).map(v => toRef(v, service));
   const index = buildIndex(volumes, source.nativeIdFromUrl);
   const seen = new Set<string>();
-  const stats = { listed: 0, found: 0, added: 0, review: 0, missing: 0, duplicates: 0 };
+  const stats = {
+    listed: 0,
+    found: 0,
+    added: 0,
+    review: 0,
+    gone: 0,
+    failed: 0,
+    missing: 0,
+    duplicates: 0,
+  };
   const started = Date.now();
 
-  for await (const entry of source.list(ctx)) {
+  for await (const listed of source.list(ctx)) {
     if (shouldStop(deadline))
       throw new BudgetExhausted(`${service}: stopped mid-listing (budget or shutdown)`);
     stats.listed += 1;
-    const match = matchEntry(entry, index, source.nativeIdFromUrl);
+    let entry = listed;
+    let match = matchEntry(entry, index, source.nativeIdFromUrl);
+    if (match.reason !== 'native-id' && source.describe) {
+      // Not linked yet: the series' own page names it better than the listing does.
+      let described: CatalogEntry | undefined;
+      try {
+        described = await source.describe(entry, ctx);
+      } catch (err) {
+        // A block stops the source. Any other failure costs this entry, not the whole listing: it
+        // goes to the failure log, and no linked volume depends on it (those match by ID).
+        if (failureTypeOf(err) === 'blocked') throw err;
+        await recordFailure(run, { service, step: 'extract', err, url: entry.url, page: ctx.last });
+        stats.failed += 1;
+        continue;
+      }
+      if (!described) {
+        stats.gone += 1;
+        continue;
+      }
+      entry = described;
+      match = matchEntry(entry, index, source.nativeIdFromUrl);
+    }
     if (match.confident) {
       for (const volume of match.volumes) {
         if (seen.has(volume.id)) {

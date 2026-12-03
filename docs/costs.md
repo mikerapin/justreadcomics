@@ -18,6 +18,7 @@ worker under `linux/amd64` emulation), against a restored copy of the 2026-12-02
 | Headless Chrome, 30 JavaScript-rendered pages in a row, 1 GB cap | 42 s total including launch; 1.38 s median and 1.47 s p95 per page; peak PSS 332 MB (Chrome plus Node)                                                                                                      |
 | Marvel Comics app full listing (live site, 2026-12-03), 1 GB cap | Chrome's renderer killed for memory after 4 minutes, at the cap                                                                                                                                             |
 | Marvel Comics app full listing (live site, 2026-12-03), 2 GB cap | 453 s, peak 1.33 GiB, 5,132 series; one page scrolled to the end, so memory grows with the catalog (about 0.24 MiB a series)                                                                                |
+| DC Universe Infinite (live site, 2026-12-03)                     | First run 555 s: sitemap (2,058 series) plus 275 series pages at 2 s spacing for series not yet linked. Next run 42 s. No browser.                                                                          |
 
 On 2026-12-02 the sites were played by a local server, so network latency is missing; request
 pacing (2 to 3.5 s between requests) dominates the run time anyway. The Marvel listing ran against

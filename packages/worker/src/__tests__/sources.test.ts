@@ -1,8 +1,15 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { ItemTimeoutError } from '../browser.js';
 import { parseStoreTitle, itemsForVolume } from '../sources/adapters/books.js';
-import { nativeIdFromUrl, titleFromSlug } from '../sources/adapters/dc-universe-infinite.js';
+import {
+  nativeIdFromUrl,
+  seriesFromPage,
+  titleFromSlug,
+} from '../sources/adapters/dc-universe-infinite.js';
 import { failureTypeOf, signatureOf } from '../sources/classify.js';
 import { buildIndex, isNewVolume, matchEntry } from '../sources/match.js';
 import { parseRobots } from '../sources/robots.js';
@@ -191,5 +198,37 @@ describe('store titles', () => {
   it('reads DC slugs as titles with years', () => {
     expect(titleFromSlug('aquaman-2011-2016')).toBe('aquaman (2011 - 2016)');
     expect(titleFromSlug('bat-lash')).toBe('bat lash');
+  });
+
+  it('reads a DC series page: its name, or its start date when the name has no years', () => {
+    // A real page, trimmed: Absolute Batman (2024-), saved 2026-12-03.
+    const page = readFileSync(
+      join(import.meta.dirname, 'fixtures', 'dcui-series-page.html'),
+      'utf8'
+    );
+    expect(seriesFromPage(page, 'u')).toEqual({ title: 'Absolute Batman (2024)', startYear: 2024 });
+    const fringe = page.replace('"name":"Absolute Batman (2024-)"', '"name":"Fringe"');
+    expect(seriesFromPage(fringe.replace('2024-10-09', '2008-09-17'), 'u')).toEqual({
+      title: 'Fringe (2008)',
+      startYear: 2008,
+    });
+    // The live pages HTML-escape names inside the JSON.
+    const escaped = page.replace(
+      '"name":"Absolute Batman (2024-)"',
+      '"name":"Harley &amp; Ivy (2025-)"'
+    );
+    expect(seriesFromPage(escaped, 'u')).toMatchObject({ title: 'Harley & Ivy (2025)' });
+    // Other valid JSON-LD shapes: @type as a list, blocks in an @graph; an en dash in the years.
+    const graph = page.replace(
+      /<script type="application\/ld\+json">(.*?)<\/script>/,
+      (_, json: string) =>
+        `<script type="application/ld+json">${JSON.stringify({
+          '@graph': [
+            { ...JSON.parse(json), '@type': ['ComicSeries'], name: 'Aquaman (2011–2016)' },
+          ],
+        })}</script>`
+    );
+    expect(seriesFromPage(graph, 'u')).toEqual({ title: 'Aquaman (2011 - 2016)', startYear: 2011 });
+    expect(() => seriesFromPage('<html></html>', 'u')).toThrow(PageChangedError);
   });
 });

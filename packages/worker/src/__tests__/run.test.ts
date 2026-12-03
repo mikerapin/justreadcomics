@@ -29,11 +29,24 @@ let base = '';
 let mongo: MongoMemoryServer;
 const routes = new Map<
   string,
-  (req: import('node:http').IncomingMessage) => { status: number; type: string; body: string }
+  (req: import('node:http').IncomingMessage) => {
+    status: number;
+    type: string;
+    body: string;
+    headers?: Record<string, string>;
+  }
 >();
 const ok =
   (body: string, type = 'text/html') =>
   () => ({ status: 200, type, body });
+// A DC series page (a real one, trimmed) renamed: the name and start date its ComicSeries carries.
+const dcSeriesPage = (name: string, startDate: string) =>
+  ok(
+    fixture('dcui-series-page.html')
+      .replace('"name":"Absolute Batman (2024-)"', `"name":${JSON.stringify(name)}`)
+      .replace('"startDate":"2024-10-09"', `"startDate":"${startDate}"`)
+  );
+const MYSTERY_PAGE = '/comics/series/mystery-title-2020/aaaaaaaa-0000-4000-8000-000000000004';
 
 const ids = {
   batman2011: new Types.ObjectId(),
@@ -126,10 +139,10 @@ beforeAll(async () => {
   await mongoose.connect(mongo.getUri(), { dbName: 'worker-test' });
   server = createServer((req, res) => {
     const route = routes.get(new URL(req.url ?? '/', 'http://x').pathname);
-    const { status, type, body } = route
+    const { status, type, body, headers } = route
       ? route(req)
-      : { status: 404, type: 'text/plain', body: 'not found' };
-    res.writeHead(status, { 'content-type': type }).end(body.replaceAll('BASE', base));
+      : { status: 404, type: 'text/plain', body: 'not found', headers: {} };
+    res.writeHead(status, { 'content-type': type, ...headers }).end(body.replaceAll('BASE', base));
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -155,6 +168,17 @@ beforeEach(async () => {
     '/sitemap-comicseries-1.xml',
     ok(fixture('dcui-comicseries-1.xml'), 'application/xml')
   );
+  // Pages for the series not linked by UUID. The fourth names itself a year off Aquaman (2011):
+  // close enough to an existing volume to go to review rather than become a new one.
+  routes.set(
+    '/comics/series/batman-2016/aaaaaaaa-0000-4000-8000-000000000002',
+    dcSeriesPage('Batman (2016-)', '2016-06-01')
+  );
+  routes.set(
+    '/comics/series/aquaman-2011-2016/aaaaaaaa-0000-4000-8000-000000000003',
+    dcSeriesPage('Aquaman (2011-2016)', '2011-09-28')
+  );
+  routes.set(MYSTERY_PAGE, dcSeriesPage('Aquaman (2012-2013)', '2012-05-02'));
   await seed();
 });
 
@@ -169,6 +193,8 @@ describe('catalog run (DC sitemap)', () => {
       found: 3,
       added: 0,
       review: 1,
+      gone: 0,
+      failed: 0,
       missing: 2,
       duplicates: 0,
     });
@@ -187,7 +213,11 @@ describe('catalog run (DC sitemap)', () => {
     expect(await entry(ids.lead)).toMatchObject({ status: 'removed' });
     expect(await reviewItemModel.findOne().lean()).toMatchObject({
       kind: 'new_match',
-      proposed: { nativeId: 'aaaaaaaa-0000-4000-8000-000000000004', reason: 'no-title-match' },
+      proposed: {
+        nativeId: 'aaaaaaaa-0000-4000-8000-000000000004',
+        reason: 'year-mismatch',
+        foundTitle: 'Aquaman (2012 - 2013)',
+      },
     });
     expect(await jobModel.findById('dc-universe-infinite').lean()).toMatchObject({
       intervalHours: 168,
@@ -294,17 +324,58 @@ describe('catalog safety', () => {
 });
 
 describe('adding new series', () => {
-  it('turns listings that match no title into new volumes, and still sends near misses to review', async () => {
-    const results = await runOnce({
-      sources: [{ ...fast(dcUniverseInfinite(base)), addsUnmatched: true }],
-    });
+  it('names a series JRC lacks from its own page and adds it', async () => {
+    routes.set(MYSTERY_PAGE, dcSeriesPage('Mystery Title (2020-2021)', '2020-01-08'));
+    const results = await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
     expect(results['dc-universe-infinite']).toMatchObject({ found: 3, added: 1, review: 0 });
-    const created = await volumeModel.findOne({ titleKey: 'mysterytitle' }).lean();
-    expect(created).toMatchObject({
+    expect(await volumeModel.findOne({ titleKey: 'mysterytitle' }).lean()).toMatchObject({
+      title: 'Mystery Title',
       startYear: 2020,
+      endYear: 2021,
       publisher: 'DC',
       availability: { 'dc-universe-infinite': { status: 'listed' } },
     });
+  });
+
+  it('skips a listed series whose page is gone', async () => {
+    routes.delete(MYSTERY_PAGE);
+    const results = await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    expect(results['dc-universe-infinite']).toMatchObject({
+      found: 3,
+      added: 0,
+      review: 0,
+      gone: 1,
+    });
+  });
+
+  it('logs an unreadable series page and carries on with the listing', async () => {
+    routes.set(MYSTERY_PAGE, ok('<html><head><title>DC</title></head></html>'));
+    const results = await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    expect(results['dc-universe-infinite']).toMatchObject({ found: 3, failed: 1, missing: 2 });
+    expect(await checkModel.findOne({ outcome: 'failed' }).lean()).toMatchObject({
+      failureType: 'page_changed',
+      step: 'extract',
+      url: `${base}${MYSTERY_PAGE}`,
+    });
+  });
+
+  it('skips a series whose page now redirects elsewhere', async () => {
+    routes.set(MYSTERY_PAGE, () => ({
+      status: 301,
+      type: 'text/html',
+      body: '',
+      headers: { location: '/comics' },
+    }));
+    routes.set('/comics', ok('<html><head><title>Comics</title></head></html>'));
+    const results = await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    expect(results['dc-universe-infinite']).toMatchObject({ gone: 1, failed: 0 });
+  });
+
+  it('stops the source when a series page is blocked', async () => {
+    routes.set(MYSTERY_PAGE, () => ({ status: 403, type: 'text/html', body: 'Forbidden' }));
+    const results = await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    expect(results['dc-universe-infinite']).toMatchObject({ error: expect.stringMatching(/403/) });
+    expect(await entry(ids.lead)).toMatchObject({ status: 'unverified' });
   });
 });
 

@@ -171,7 +171,7 @@ export const toSlug = (title: string, startYear?: number) =>
  * open end. Names without a trailing year range come back unchanged.
  */
 export const parseVolumeName = (name: string): { title: string; startYear?: number; endYear?: number } => {
-  const match = name.trim().match(/^(.*?)\s*\((\d{4})\s*(?:-\s*(\d{4})?\s*)?\)$/);
+  const match = name.trim().match(/^(.*?)\s*\((\d{4})\s*(?:[-–—]\s*(\d{4})?\s*)?\)$/);
   if (!match || !match[1]) return { title: name.trim() };
   const startYear = Number(match[2]);
   const endYear = match[3] ? Number(match[3]) : undefined;
