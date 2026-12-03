@@ -22,7 +22,22 @@ export interface MatchIndex {
   byNativeId: Map<string, VolumeRef[]>;
   byUrl: Map<string, VolumeRef[]>;
   byTitleKey: Map<string, VolumeRef[]>;
+  /** By `nearKey`, to tell a new series from one JRC holds under a slightly different name. */
+  byNearKey: Map<string, VolumeRef[]>;
 }
+
+/**
+ * A title key that ignores a leading "The" and a trailing issue number (one to three digits),
+ * "Digital Comic", or "Infinite Comic". The 2023 catalog has titles like "ANT-MAN: LAST DAYS 1" and
+ * drops suffixes some services keep. "Spider-Man 2099" keeps its number.
+ */
+export const nearKey = (title: string) =>
+  toTitleKey(
+    title
+      .trim()
+      .replace(/^the\s+/i, '')
+      .replace(/\s+\(?(?:#?\d{1,3}|digital comic|infinite comic|digital)\)?$/i, '')
+  );
 
 const push = (map: Map<string, VolumeRef[]>, key: string, volume: VolumeRef) =>
   map.set(key, [...(map.get(key) ?? []), volume]);
@@ -31,9 +46,15 @@ export const buildIndex = (
   volumes: VolumeRef[],
   nativeIdFromUrl?: (url: string) => string | undefined
 ): MatchIndex => {
-  const index: MatchIndex = { byNativeId: new Map(), byUrl: new Map(), byTitleKey: new Map() };
+  const index: MatchIndex = {
+    byNativeId: new Map(),
+    byUrl: new Map(),
+    byTitleKey: new Map(),
+    byNearKey: new Map(),
+  };
   for (const volume of volumes) {
     push(index.byTitleKey, volume.titleKey, volume);
+    push(index.byNearKey, nearKey(volume.title), volume);
     if (volume.current) {
       push(index.byUrl, volume.current.url, volume);
       const id = volume.current.nativeId ?? nativeIdFromUrl?.(volume.current.url);
@@ -41,6 +62,26 @@ export const buildIndex = (
     }
   }
   return index;
+};
+
+/** Adds a volume created mid-run, so later listings with the same title or ID find it. */
+export const addToIndex = (index: MatchIndex, volume: VolumeRef, nativeId?: string) => {
+  push(index.byTitleKey, volume.titleKey, volume);
+  push(index.byNearKey, nearKey(volume.title), volume);
+  if (nativeId) push(index.byNativeId, nativeId, volume);
+};
+
+/**
+ * For a listing that matched no volume confidently: true when no volume with a similar title starts
+ * within a year of it, so it's a series JRC lacks rather than one it holds under another name or
+ * year. "Avengers (2026)" is new beside Avengers (2023); "Ant-Man: Last Days (2015)" isn't beside
+ * "ANT-MAN: LAST DAYS 1 (2015)", and goes to review.
+ */
+export const isNewVolume = (entry: CatalogEntry, index: MatchIndex) => {
+  const parsed = parseVolumeName(entry.title ?? '');
+  const startYear = entry.startYear ?? parsed.startYear;
+  const similar = index.byNearKey.get(nearKey(parsed.title)) ?? [];
+  return similar.every(v => !!startYear && !!v.startYear && Math.abs(v.startYear - startYear) > 1);
 };
 
 /** The service ID a volume's current link carries, if any. */

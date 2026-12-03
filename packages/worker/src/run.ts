@@ -4,6 +4,7 @@
 import { pathToFileURL } from 'node:url';
 
 import type { ServiceSlug } from '@justreadcomics/common/dist/catalog.js';
+import { createVolumeFromListing } from '@justreadcomics/shared-node/dist/catalog/volumes.js';
 import { loadConfig } from '@justreadcomics/shared-node/dist/config.js';
 import { connectToServer, disconnectFromServer } from '@justreadcomics/shared-node/dist/db/conn.js';
 import {
@@ -28,7 +29,7 @@ import { closeBrowser, launch } from './browser.js';
 import { failureTypeOf } from './sources/classify.js';
 import { createContext } from './sources/fetch.js';
 import { sources as allSources } from './sources/index.js';
-import { buildIndex, matchEntry } from './sources/match.js';
+import { addToIndex, buildIndex, isNewVolume, matchEntry } from './sources/match.js';
 import {
   proposeMatch,
   recordFailure,
@@ -93,6 +94,9 @@ const runCatalog = async (
   job: JobRecord | null
 ) => {
   const { service } = source;
+  // A listing that can't finish before the deadline would run past the lease; try next hour.
+  if (source.listingMs && deadline - Date.now() < source.listingMs)
+    throw new BudgetExhausted(`${service}: not enough of the run left for its listing`);
   const volumes = (
     await volumeModel
       .find(
@@ -110,7 +114,7 @@ const runCatalog = async (
   ).map(v => toRef(v, service));
   const index = buildIndex(volumes, source.nativeIdFromUrl);
   const seen = new Set<string>();
-  const stats = { listed: 0, found: 0, review: 0, missing: 0, duplicates: 0 };
+  const stats = { listed: 0, found: 0, added: 0, review: 0, missing: 0, duplicates: 0 };
   const started = Date.now();
 
   for await (const entry of source.list(ctx)) {
@@ -129,9 +133,27 @@ const runCatalog = async (
         stats.found += 1;
       }
     } else {
-      // The page is the whole catalog listing, so don't save it per entry; the entry is the evidence.
-      await proposeMatch(run, service, match, entry, undefined, entry.title);
-      stats.review += 1;
+      // A series JRC doesn't have: add it, then list it like any match.
+      const created =
+        source.addsUnmatched && entry.title && isNewVolume(entry, index)
+          ? await createVolumeFromListing({
+              title: entry.title,
+              startYear: entry.startYear,
+              publisher: entry.publisher,
+            })
+          : undefined;
+      if (created) {
+        const volume = toRef(created, service);
+        addToIndex(index, volume, entry.nativeId);
+        volumes.push(volume);
+        seen.add(volume.id);
+        await recordFound(run, service, volume, entry, 0, 'match');
+        stats.added += 1;
+      } else {
+        // The page is the whole catalog listing, so don't save it per entry; the entry is the evidence.
+        await proposeMatch(run, service, match, entry, undefined, entry.title);
+        stats.review += 1;
+      }
     }
   }
 

@@ -14,8 +14,10 @@ export const failureTypeOf = (err: unknown): FailureType => {
   if (err instanceof ItemTimeoutError || isNamed(err, 'TimeoutError', 'AbortError'))
     return 'timeout';
   const message = String((err as Error)?.message ?? err);
+  // A protocol timeout is Chrome no longer answering: in practice a renderer killed for memory.
   if (
-    /Target closed|Session closed|Protocol error|Failed to launch|Browser closed|Navigating frame was detached/i.test(
+    isNamed(err, 'ProtocolError') ||
+    /Target closed|Session closed|Protocol error|protocolTimeout|Page crashed|Failed to launch|Browser closed|Navigating frame was detached/i.test(
       message
     )
   ) {

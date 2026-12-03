@@ -18,7 +18,7 @@ export const SERVICES = [
   {
     slug: 'marvel-comics-app',
     name: 'Marvel Comics app',
-    siteUrl: 'https://marvel.webtoon.com',
+    siteUrl: 'https://www.marvelcomicsapp.com',
     defaultTerms: ['subscription']
   },
   {

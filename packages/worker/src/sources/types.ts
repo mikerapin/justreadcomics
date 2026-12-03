@@ -51,7 +51,11 @@ export interface SourceContext {
    */
   fetchPage(url: string, headers?: Record<string, string>): Promise<FetchedPage>;
   /** Renders a page in headless Chrome and returns its HTML; for sites that build pages in JavaScript. */
-  renderPage(url: string, waitFor: (page: Page) => Promise<unknown>): Promise<FetchedPage>;
+  renderPage(
+    url: string,
+    waitFor: (page: Page) => Promise<unknown>,
+    options?: { capMs?: number }
+  ): Promise<FetchedPage>;
 }
 
 /**
@@ -67,6 +71,13 @@ export interface CatalogSource {
   respectRobots: boolean;
   /** Minimum gap between requests to the source's host; defaults to 2 s. */
   minDelayMs?: number;
+  /**
+   * Add series JRC doesn't have yet: a listing with no volume of a similar title starting within a
+   * year of it becomes a new volume (`isNewVolume`). Other uncertain matches still go to review.
+   */
+  addsUnmatched?: boolean;
+  /** The longest its listing may take; a run with less time left skips the source until next hour. */
+  listingMs?: number;
   /** The service's stable ID inside one of its URLs, to match stored links. */
   nativeIdFromUrl?: (url: string) => string | undefined;
   list(ctx: SourceContext): AsyncIterable<CatalogEntry>;

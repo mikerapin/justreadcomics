@@ -4,7 +4,7 @@ import { ItemTimeoutError } from '../browser.js';
 import { parseStoreTitle, itemsForVolume } from '../sources/adapters/books.js';
 import { nativeIdFromUrl, titleFromSlug } from '../sources/adapters/dc-universe-infinite.js';
 import { failureTypeOf, signatureOf } from '../sources/classify.js';
-import { buildIndex, matchEntry } from '../sources/match.js';
+import { buildIndex, isNewVolume, matchEntry } from '../sources/match.js';
 import { parseRobots } from '../sources/robots.js';
 import { BlockedError, PageChangedError, type VolumeRef } from '../sources/types.js';
 
@@ -58,6 +58,14 @@ describe('failure classification', () => {
     expect(failureTypeOf(new Error('Protocol error (Runtime.callFunctionOn): Target closed'))).toBe(
       'browser_crash'
     );
+    // What a renderer killed for memory looks like from Node (seen in a 1 GB container).
+    expect(
+      failureTypeOf(
+        new Error(
+          "Runtime.callFunctionOn timed out. Increase the 'protocolTimeout' setting in launch/connect calls for a higher timeout if needed."
+        )
+      )
+    ).toBe('browser_crash');
     expect(failureTypeOf(new Error('Waiting for selector `.issues` failed'))).toBe(
       'missing_element'
     );
@@ -130,6 +138,23 @@ describe('matching', () => {
       confident: false,
       reason: 'no-title-match',
     });
+  });
+
+  it('calls a listing new only when no similar title starts within a year of it', () => {
+    const near = buildIndex([
+      { id: 'a', title: 'ANT-MAN: LAST DAYS 1', titleKey: 'antmanlastdays1', startYear: 2015 },
+      { id: 'b', title: 'Batman', titleKey: 'batman', startYear: 2016 },
+      { id: 'c', title: 'Spider-Man', titleKey: 'spiderman', startYear: 2025 },
+    ]);
+    const isNew = (title: string) => isNewVolume({ nativeId: 'x', url: 'u', title }, near);
+    expect(isNew('Batman (2026)')).toBe(true);
+    expect(isNew('Robin (2015)')).toBe(true);
+    expect(isNew('Spider-Man 2099 (2026)')).toBe(true);
+    expect(isNew('Batman (2017)')).toBe(false);
+    expect(isNew('Batman')).toBe(false);
+    expect(isNew('Ant-Man: Last Days (2015)')).toBe(false);
+    expect(isNew('The Batman Digital Comic (2016)')).toBe(false);
+    expect(isNew('Batman (Digital Comic) (2016)')).toBe(false);
   });
 });
 

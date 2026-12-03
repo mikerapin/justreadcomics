@@ -87,7 +87,7 @@ The client reads volumes and availability from `server` (`/api/volumes`) and adm
 
 ### Worker sources
 
-Each service is an adapter in `packages/worker/src/sources/adapters/`: a **catalog** source lists the service's whole catalog (the DC sitemap) and the run matches entries to volumes; a **lookup** source searches one volume at a time (Apple Books, Google Play Books), about 50 an hour, oldest first. Requests identify as `JustReadComicsBot`, honor robots.txt, pace per host, and never work around a block. Pages that need JavaScript go through `ctx.renderPage` (headless Chrome via `packages/worker/src/browser.ts`, which always closes the browser and caps each item).
+Each service is an adapter in `packages/worker/src/sources/adapters/`: a **catalog** source lists the service's whole catalog (the DC sitemap, the Marvel Comics app's series page) and the run matches entries to volumes, adding series JRC lacks when the source sets `addsUnmatched`; a **lookup** source searches one volume at a time (Apple Books, Google Play Books), about 50 an hour, oldest first. Requests identify as `JustReadComicsBot`, honor robots.txt, pace per host, and never work around a block. Pages that need JavaScript go through `ctx.renderPage` (headless Chrome via `packages/worker/src/browser.ts`, which always closes the browser and caps each item). To try a URL or a whole catalog source against the live site without a database: `node packages/worker/dist/probe.js <url> [--render <selector>]` or `--source <service slug>`.
 
 ## Git Workflow
 

@@ -18,6 +18,8 @@ screens (`4534573`), worker (`899bfd8`), failure log (`3a30b31`). Nothing is pus
 - **The worker holds database credentials and runs every source** (plain HTTP and Chrome) as one
   hourly batch. The verdict's private claim/result protocol between API and worker was skipped:
   simpler, at the cost of Chrome running in a process that can reach the database.
+- **Catalog sources can add series** (`addsUnmatched`, Marvel): a listing with no similar title
+  starting within a year of it becomes a new volume; anything closer goes to review.
 - **Services live in code** (`SERVICES` in `packages/common/src/catalog.ts`), not a collection;
   the admin service screens are gone. No `work_items` collection: due work comes from `jobs` and
   `lastChecked` on volumes. No `users` collection yet: tokens carry `sub` and `role`.
@@ -25,12 +27,20 @@ screens (`4534573`), worker (`899bfd8`), failure log (`3a30b31`). Nothing is pus
 
 ## Limits to know
 
-- **Adapters are unverified against live sites.** This environment couldn't fetch the services
-  (auto mode refused, and `curl` is denied in `.claude/settings.json`), so the DC sitemap, Apple,
-  and Google adapters were built from documented formats and the 2023 URLs, with synthetic
-  fixtures (`packages/worker/src/__tests__/fixtures/README.md`). Marvel Comics app, Hoopla, Libby,
-  Kindle, VIZ, Webtoon, GlobalComix, Sweet Shop, and Silver Sprocket have no adapter yet: their
-  page structure was never seen.
+- **Live-site access:** since 2026-12-03, sessions reach the services through
+  `node packages/worker/dist/probe.js` (allowed in Mike's local settings), which fetches or renders
+  a page, or runs a whole catalog source, the way the worker does. Mike's Chrome (Claude in Chrome)
+  is for exploring a site; production never depends on it.
+- **Marvel Comics app** (verified live 2026-12-03): one page, `/series`, scrolled to the end in
+  Chrome: 5,132 series in about 7 minutes, newest to oldest, ending at Marvel Comics (1939), which
+  the adapter checks. It peaks at 1.33 GiB, so the worker is 2 GB (killed at 1 GB). Against the
+  2023 catalog the first run confirms 3,490 volumes, adds 1,322 series JRC lacked, and queues 320
+  for review (mostly the catalog's off-by-one years and the app's own duplicate titles).
+- **Still unverified against live sites:** the DC sitemap, Apple, and Google adapters (synthetic
+  fixtures, `packages/worker/src/__tests__/fixtures/README.md`). Hoopla, Libby, Kindle, VIZ,
+  Webtoon, GlobalComix, Sweet Shop, and Silver Sprocket have no adapter yet. Hoopla notes: search
+  (`/search?q=`) and title pages are allowed by robots.txt; series pages are server-rendered with
+  each trade's issue range; its sitemaps don't separate comics from other media.
 - **Automation identifies itself and never works around blocks** (Claude's line): honest
   User-Agent, robots.txt, pacing; no captcha solving, fingerprint spoofing, or proxy rotation.
 - The 2023 links are hidden leads until a check confirms them, so a fresh deploy shows little

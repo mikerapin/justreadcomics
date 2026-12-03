@@ -126,31 +126,37 @@ export const createContext = (options: FetcherOptions): SourceContext => {
       return { url: res.url, status: res.status, body, contentType };
     },
 
-    async renderPage(url, waitFor: (page: Page) => Promise<unknown>) {
+    async renderPage(url, waitFor: (page: Page) => Promise<unknown>, options = {}) {
       if (!getBrowser) throw new Error('This run has no browser');
       ctx.last = { url };
       await prepare(url);
       const browser = await getBrowser();
-      return withPage(browser, async page => {
-        try {
-          await page.setUserAgent({ userAgent: `${await browser.userAgent()} ${USER_AGENT}` });
-          const res = await page.goto(url, { waitUntil: 'domcontentloaded' });
-          // Check for a block before waiting for content a challenge page will never show.
-          checkBody(url, res?.status() ?? 0, await page.content(), 'text/html');
-          await waitFor(page);
-          const body = await page.content();
-          ctx.last = { url: page.url(), body };
-          return { url: page.url(), status: res?.status() ?? 0, body, contentType: 'text/html' };
-        } catch (err) {
-          // Keep what the page showed when it failed: the failure log saves it.
-          ctx.last = {
-            url: page.url(),
-            body: await page.content().catch(() => undefined),
-            screenshot: await page.screenshot({ type: 'jpeg', quality: 70 }).catch(() => undefined),
-          };
-          throw err;
-        }
-      });
+      return withPage(
+        browser,
+        async page => {
+          try {
+            await page.setUserAgent({ userAgent: `${await browser.userAgent()} ${USER_AGENT}` });
+            const res = await page.goto(url, { waitUntil: 'domcontentloaded' });
+            // Check for a block before waiting for content a challenge page will never show.
+            checkBody(url, res?.status() ?? 0, await page.content(), 'text/html');
+            await waitFor(page);
+            const body = await page.content();
+            ctx.last = { url: page.url(), body };
+            return { url: page.url(), status: res?.status() ?? 0, body, contentType: 'text/html' };
+          } catch (err) {
+            // Keep what the page showed when it failed: the failure log saves it.
+            ctx.last = {
+              url: page.url(),
+              body: await page.content().catch(() => undefined),
+              screenshot: await page
+                .screenshot({ type: 'jpeg', quality: 70 })
+                .catch(() => undefined),
+            };
+            throw err;
+          }
+        },
+        options.capMs
+      );
     },
   };
   return ctx;

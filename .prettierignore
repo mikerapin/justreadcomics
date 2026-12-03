@@ -1,0 +1,2 @@
+# Saved pages stay byte for byte as the site served them: adapters parse them with patterns.
+**/__tests__/fixtures/**/*.html

@@ -167,6 +167,7 @@ describe('catalog run (DC sitemap)', () => {
     expect(results['dc-universe-infinite']).toEqual({
       listed: 4,
       found: 3,
+      added: 0,
       review: 1,
       missing: 2,
       duplicates: 0,
@@ -289,6 +290,37 @@ describe('catalog safety', () => {
     expect(await runOnce({ sources: [fast(dcUniverseInfinite(base))] })).toHaveProperty(
       'dc-universe-infinite'
     );
+  });
+});
+
+describe('adding new series', () => {
+  it('turns listings that match no title into new volumes, and still sends near misses to review', async () => {
+    const results = await runOnce({
+      sources: [{ ...fast(dcUniverseInfinite(base)), addsUnmatched: true }],
+    });
+    expect(results['dc-universe-infinite']).toMatchObject({ found: 3, added: 1, review: 0 });
+    const created = await volumeModel.findOne({ titleKey: 'mysterytitle' }).lean();
+    expect(created).toMatchObject({
+      startYear: 2020,
+      publisher: 'DC',
+      availability: { 'dc-universe-infinite': { status: 'listed' } },
+    });
+  });
+});
+
+describe('a long listing near the deadline', () => {
+  it("skips the source for this run instead of starting a listing it can't finish", async () => {
+    const source = { ...fast(dcUniverseInfinite(base)), listingMs: 60_000 };
+    const results = await runOnce({ sources: [source], budgetMs: 30_000 });
+    expect(results['dc-universe-infinite']).toMatchObject({
+      error: expect.stringMatching(/not enough/),
+    });
+    expect(
+      await checkModel.findOne({ service: 'dc-universe-infinite', outcome: 'skipped' }).lean()
+    ).toBeTruthy();
+    expect(
+      await checkModel.countDocuments({ service: 'dc-universe-infinite', outcome: 'found' })
+    ).toBe(0);
   });
 });
 

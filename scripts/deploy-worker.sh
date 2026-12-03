@@ -11,12 +11,13 @@ image="registry.fly.io/$app:$sha"
 $fly deploy -c fly.worker.toml --build-only --push --image-label "$sha" --build-arg GIT_SHA="$sha"
 
 id=$($fly machine list --app "$app" --json | jq -r '.[0].id // empty')
+# 2 GB: the Marvel Comics app listing peaks at 1.33 GiB in Chrome (docs/costs.md). Set on update
+# too, so an existing machine follows this script. --restart no: a failed run waits for the next
+# hour instead of looping.
+size=(--vm-cpu-kind shared --vm-cpus 1 --vm-memory 2048)
 if [[ -z $id ]]; then
-  # 1 GB fits one chrome-headless-shell with headroom (docs/costs.md). --restart no: a failed run
-  # waits for the next hour instead of looping.
-  $fly machine run "$image" --app "$app" --region iad --schedule hourly --restart no \
-    --vm-cpu-kind shared --vm-cpus 1 --vm-memory 1024
+  $fly machine run "$image" --app "$app" --region iad --schedule hourly --restart no "${size[@]}"
 else
-  $fly machine update "$id" --app "$app" --image "$image" --schedule hourly --restart no --yes
+  $fly machine update "$id" --app "$app" --image "$image" --schedule hourly --restart no "${size[@]}" --yes
 fi
 echo "$app: scheduled machine runs $image hourly"

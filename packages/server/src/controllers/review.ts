@@ -1,16 +1,9 @@
 import express, { Request, Response } from 'express';
 import { isValidObjectId } from 'mongoose';
-import {
-  isServiceSlug,
-  Page,
-  parseVolumeName,
-  ReviewItemView,
-  searchWords,
-  toSlug,
-  toTitleKey
-} from '@justreadcomics/common/dist/catalog';
+import { isServiceSlug, Page, ReviewItemView } from '@justreadcomics/common/dist/catalog';
 import { logError } from '@justreadcomics/shared-node/dist/util/logger';
 import { entryWhenFound, Listing } from '@justreadcomics/shared-node/dist/catalog/availability';
+import { createVolumeFromListing } from '@justreadcomics/shared-node/dist/catalog/volumes';
 import { AuthClaims, adminOnly } from '@justreadcomics/shared-node/dist/middleware/auth';
 import {
   checkModel,
@@ -125,20 +118,13 @@ const createVolumeFor = async (item: ReviewItemRecord) => {
     listing?: { title?: string; startYear?: number; publisher?: string };
     foundTitle?: string;
   };
-  const parsed = parseVolumeName(proposed.listing?.title ?? proposed.foundTitle ?? '');
-  const startYear = proposed.listing?.startYear ?? parsed.startYear;
-  if (!toTitleKey(parsed.title)) throw new HttpError(422, 'The listing has no title to create a series from');
-  const created = await volumeModel.create({
-    title: parsed.title,
-    titleKey: toTitleKey(parsed.title),
-    slug: toSlug(parsed.title, startYear),
-    ...(startYear ? { startYear } : {}),
-    ...(parsed.endYear ? { endYear: parsed.endYear } : {}),
-    ...(proposed.listing?.publisher ? { publisher: proposed.listing.publisher } : {}),
-    searchText: searchWords([parsed.title, proposed.listing?.publisher].filter(Boolean).join(' ')).join(' '),
-    availability: {}
+  const created = await createVolumeFromListing({
+    title: proposed.listing?.title ?? proposed.foundTitle ?? '',
+    startYear: proposed.listing?.startYear,
+    publisher: proposed.listing?.publisher
   });
-  return created.toObject() as VolumeRecord;
+  if (!created) throw new HttpError(422, 'The listing has no title to create a series from');
+  return created;
 };
 
 const applyMatch = async (item: ReviewItemRecord) => {
