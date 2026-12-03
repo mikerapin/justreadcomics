@@ -196,21 +196,16 @@ export const recordFailure = async (
 const DECISION_MEMORY_MS = 90 * 24 * 3_600_000;
 
 /**
- * An uncertain match: logs the check and queues it for Mike instead of applying it. `reviewKey`
- * identifies the proposal across runs. Pass `page` only when it shows this one listing, not a whole
- * catalog page. `step` is 'match' for catalog entries and 'extract' for a lookup (its own clean
- * check, which counts toward the success rate).
+ * An uncertain catalog match: logs the check and queues it for Mike instead of applying it. Saves no
+ * page: the page is the whole catalog listing, and the entry is the evidence.
  */
 export const proposeMatch = async (
   run: RunState,
   service: ServiceSlug,
   match: MatchResult,
-  entry: CatalogEntry,
-  page: LastPage | undefined,
-  foundTitle?: string,
-  reviewKey = entry.nativeId,
-  step: CheckRecord['step'] = 'match'
+  entry: CatalogEntry
 ) => {
+  const reviewKey = entry.nativeId;
   const decided = await reviewItemModel.exists({
     kind: 'new_match',
     service,
@@ -226,7 +221,7 @@ export const proposeMatch = async (
       service,
       volumeId: match.volume?.id,
       url: entry.url,
-      step,
+      step: 'match',
       outcome: 'found',
       message: `review: already decided (${match.reason})`,
       codeVersion: run.codeVersion,
@@ -234,22 +229,15 @@ export const proposeMatch = async (
     return;
   }
 
-  const artifacts = page
-    ? await saveArtifacts(String(checkId), page).catch(err => {
-        logWarn({ err, service }, 'saving review artifacts failed');
-        return undefined;
-      })
-    : undefined;
   await checkModel.create({
     _id: checkId,
     service,
     volumeId: match.volume?.id,
     url: entry.url,
-    step,
+    step: 'match',
     outcome: 'found',
     message: `review: ${match.reason}`,
     codeVersion: run.codeVersion,
-    artifacts,
   });
   // One pending item per proposal; a later run that sees it again leaves the existing item alone.
   await reviewItemModel.updateOne(
@@ -263,7 +251,7 @@ export const proposeMatch = async (
         checkId,
         proposed: {
           nativeId: reviewKey,
-          foundTitle: foundTitle ?? entry.title,
+          foundTitle: entry.title,
           reason: match.reason,
           listing: { service, ...entry },
         },

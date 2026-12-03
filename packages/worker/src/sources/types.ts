@@ -76,6 +76,12 @@ export interface CatalogSource {
    * year of it becomes a new volume (`isNewVolume`). Other uncertain matches still go to review.
    */
   addsUnmatched?: boolean;
+  /**
+   * Only confirm series JRC already has: an entry whose title matches no volume is skipped (never
+   * described), and an uncertain match is dropped, never reviewed or added. For big catalogs that
+   * are mostly outside JRC's.
+   */
+  knownTitlesOnly?: boolean;
   /** The longest its listing may take; a run with less time left skips the source until next hour. */
   listingMs?: number;
   /** The service's stable ID inside one of its URLs, to match stored links. */
@@ -104,9 +110,10 @@ export interface LookupSource {
 }
 
 export type LookupResult =
-  | { outcome: 'found'; entry: CatalogEntry; confident: boolean; foundTitle?: string }
+  /** Only when sure the entry is this volume; anything less is inconclusive. */
+  | { outcome: 'found'; entry: CatalogEntry }
   | { outcome: 'not_found' }
-  /** The answer was cut off (a capped result list) before it could say; availability stays as is. */
+  /** No sure answer (a capped result list, an unsure match); availability stays as is. */
   | { outcome: 'inconclusive'; reason: string };
 
 export type Source = CatalogSource | LookupSource;

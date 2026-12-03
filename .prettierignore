@@ -1,2 +1,4 @@
-# Saved pages stay byte for byte as the site served them: adapters parse them with patterns.
+# Saved pages and responses stay byte for byte as the site served them: adapters parse them with patterns.
 **/__tests__/fixtures/**/*.html
+**/__tests__/fixtures/hoopla-*.json
+**/__tests__/fixtures/globalcomix-*.json

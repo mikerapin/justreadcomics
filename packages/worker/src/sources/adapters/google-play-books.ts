@@ -21,7 +21,7 @@ export const googlePlayBooks = (
   service: 'google-play-books',
   intervalHours: 1,
   respectRobots: false, // an API, not crawled pages
-  perRun: 50, // about 8,200 volumes a week at one run an hour
+  perRun: 40, // 960 a day, under the Books API default quota of 1,000; about 6,700 a week
   minDelayMs: 1_000,
   async lookup(ctx, volume) {
     const query = new URLSearchParams({
@@ -56,10 +56,10 @@ export const googlePlayBooks = (
     }
     // The lowest ID among the matched items: stable whatever order Google returns them in.
     const first = matched.reduce((a, b) => (String(a.id) <= String(b.id) ? a : b));
+    // Not sure it's this volume (undated collections, several series): no answer rather than a guess.
+    if (!confident) return { outcome: 'inconclusive', reason: `unsure match: ${name(first)}` };
     return {
       outcome: 'found',
-      confident,
-      foundTitle: name(first),
       entry: storeEntry(
         {
           nativeId: `google:${first.id}`,

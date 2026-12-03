@@ -126,6 +126,8 @@ const runCatalog = async (
     duplicates: 0,
   };
   const started = Date.now();
+  // Dated listings for an undated volume, by volume: linked once the listing shows there's only one.
+  const undated = new Map<string, { volume: VolumeRef; entries: CatalogEntry[] }>();
 
   for await (const listed of source.list(ctx)) {
     if (shouldStop(deadline))
@@ -133,6 +135,7 @@ const runCatalog = async (
     stats.listed += 1;
     let entry = listed;
     let match = matchEntry(entry, index, source.nativeIdFromUrl);
+    if (source.knownTitlesOnly && match.reason === 'no-title-match') continue;
     if (match.reason !== 'native-id' && source.describe) {
       // Not linked yet: the series' own page names it better than the listing does.
       let described: CatalogEntry | undefined;
@@ -163,7 +166,11 @@ const runCatalog = async (
         await recordFound(run, service, volume, entry, 0, 'match');
         stats.found += 1;
       }
-    } else {
+    } else if (match.reason === 'undated-volume' && match.volume) {
+      const pending = undated.get(match.volume.id) ?? { volume: match.volume, entries: [] };
+      pending.entries.push(entry);
+      undated.set(match.volume.id, pending);
+    } else if (!source.knownTitlesOnly) {
       // A series JRC doesn't have: add it, then list it like any match.
       const created =
         source.addsUnmatched && entry.title && isNewVolume(entry, index)
@@ -182,10 +189,29 @@ const runCatalog = async (
         stats.added += 1;
       } else {
         // The page is the whole catalog listing, so don't save it per entry; the entry is the evidence.
-        await proposeMatch(run, service, match, entry, undefined, entry.title);
+        await proposeMatch(run, service, match, entry);
         stats.review += 1;
       }
     }
+  }
+  for (const { volume, entries } of undated.values()) {
+    if (seen.has(volume.id)) continue; // a sure match claimed it
+    if (entries.length > 1) {
+      // "Firestorm (1978-)" and "Firestorm (2004-)" for JRC's undated FIRESTORM: a person decides.
+      if (!source.knownTitlesOnly) {
+        await proposeMatch(
+          run,
+          service,
+          { volume, confident: false, reason: 'ambiguous' },
+          entries[0]
+        );
+        stats.review += 1;
+      }
+      continue;
+    }
+    seen.add(volume.id);
+    await recordFound(run, service, volume, entries[0], 0, 'match');
+    stats.found += 1;
   }
 
   // A clean listing retires what it leaves out, so first make sure it really is the whole catalog.
@@ -240,7 +266,7 @@ const runLookup = async (
     .sort({ [`lastChecked.${service}`]: 1, _id: 1 })
     .limit(source.perRun)
     .lean<VolumeRecord[]>();
-  const stats = { checked: 0, found: 0, review: 0, notFound: 0, inconclusive: 0, failed: 0 };
+  const stats = { checked: 0, found: 0, notFound: 0, inconclusive: 0, failed: 0 };
   const setLastChecked = (id: string, at: Date) =>
     volumeModel.updateOne({ _id: id }, { $set: { [`lastChecked.${service}`]: at } });
 
@@ -262,21 +288,9 @@ const runLookup = async (
       } else if (result.outcome === 'inconclusive') {
         await recordInconclusive(run, service, volume, ctx.last?.url, result.reason, ms);
         stats.inconclusive += 1;
-      } else if (result.confident) {
+      } else {
         await recordFound(run, service, volume, result.entry, ms);
         stats.found += 1;
-      } else {
-        await proposeMatch(
-          run,
-          service,
-          { volume, confident: false, reason: 'ambiguous' },
-          result.entry,
-          ctx.last,
-          result.foundTitle,
-          `volume:${volume.id}:${result.entry.nativeId}`,
-          'extract'
-        );
-        stats.review += 1;
       }
       await setLastChecked(volume.id, new Date());
       if (requestedIds.has(volume.id)) handledRequests.add(volume.id);

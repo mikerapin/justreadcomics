@@ -8,6 +8,12 @@ Saved from the live site and trimmed to under 20 KB.
   eight cards, images removed.
 - `dcui-series-page.html`: a DC Universe Infinite series page (Absolute Batman), saved 2026-12-03,
   cut to its title and schema.org `ComicSeries` with one of five issues.
+- `hoopla-search-saga.json`, `hoopla-search-hawkeye.json`, `hoopla-search-batman-adventures.json`:
+  Hoopla's GraphQL gateway answering the adapter's comics search, saved 2026-12-03, whole (80, 38,
+  and 55 results).
+- `globalcomix-catalog-page.json`, `globalcomix-publisher-page.html`: one page of GlobalComix's
+  publisher catalog API (Top Cow) and the publisher page that embeds it, saved 2026-12-03, cut to a
+  few comics.
 
 ## Synthetic
 

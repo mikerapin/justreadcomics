@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { toTitleKey } from '@justreadcomics/common/dist/catalog.js';
 import { describe, expect, it } from 'vitest';
 
 import { ItemTimeoutError } from '../browser.js';
@@ -147,6 +148,20 @@ describe('matching', () => {
     });
   });
 
+  it("marks a dated listing for a title's only, undated volume from the same publisher", () => {
+    const fromDc = { ...vol('bullets', '100bullets'), publisher: 'DC' };
+    const undated = buildIndex([fromDc]);
+    const listing = { nativeId: 'n6', url: 'u', title: '100 Bullets (1999-)' };
+    expect(matchEntry({ ...listing, publisher: 'DC' }, undated)).toMatchObject({
+      confident: false,
+      reason: 'undated-volume',
+      volume: { id: 'bullets' },
+    });
+    expect(matchEntry({ ...listing, publisher: 'Marvel' }, undated)).toMatchObject({
+      reason: 'year-mismatch',
+    });
+  });
+
   it('calls a listing new only when no similar title starts within a year of it', () => {
     const near = buildIndex([
       { id: 'a', title: 'ANT-MAN: LAST DAYS 1', titleKey: 'antmanlastdays1', startYear: 2015 },
@@ -179,6 +194,47 @@ describe('store titles', () => {
     const items = ['Batman (2011-2016) #1', 'Batman (2016-) #1', 'Batman Beyond #1'];
     expect(itemsForVolume(items, n => n, batman2011)).toEqual({
       matched: ['Batman (2011-2016) #1'],
+      confident: true,
+    });
+  });
+
+  it('prefers items dated with our year over undated collections', () => {
+    const squad = { id: '1', title: 'Suicide Squad', titleKey: 'suicidesquad', startYear: 1987 };
+    const items = [
+      'Suicide Squad (1987-2010) #10',
+      'Suicide Squad Vol. 1',
+      'Suicide Squad (2016-) #1',
+    ];
+    expect(itemsForVolume(items, n => n, squad)).toEqual({
+      matched: ['Suicide Squad (1987-2010) #10'],
+      confident: true,
+    });
+  });
+
+  it("isn't sure from undated collections alone when our volume has a year", () => {
+    const gambit = { id: '1', title: 'Gambit', titleKey: 'gambit', startYear: 2004 };
+    expect(itemsForVolume(['Gambit', 'Gambit Vol. 1'], n => n, gambit)).toEqual({
+      matched: ['Gambit', 'Gambit Vol. 1'],
+      confident: false,
+    });
+  });
+
+  it('without a year of ours, is sure only when the store names at most one series year', () => {
+    const fairest = { id: '1', title: 'Fairest', titleKey: 'fairest' };
+    expect(
+      itemsForVolume(['Fairest (2012-2015) #9', 'Fairest Vol. 1'], n => n, fairest)
+    ).toMatchObject({ confident: true });
+    const birds = { id: '2', title: 'Birds of Prey', titleKey: 'birdsofprey' };
+    expect(
+      itemsForVolume(['Birds of Prey (1999-2009) #1', 'Birds of Prey (2016-) #1'], n => n, birds)
+    ).toMatchObject({ confident: false });
+  });
+
+  it('ignores subtitled items when the full title matches', () => {
+    const superman78 = { id: '1', title: "Superman '78", titleKey: toTitleKey("Superman '78") };
+    const items = ["Superman '78 (2021-2022) #1", "Superman '78: The Metal Curtain (2023) #1"];
+    expect(itemsForVolume(items, n => n, superman78)).toEqual({
+      matched: ["Superman '78 (2021-2022) #1"],
       confident: true,
     });
   });

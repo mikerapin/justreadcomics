@@ -18,7 +18,7 @@ import { runOnce } from '../run.js';
 import { appleBooks } from '../sources/adapters/apple-books.js';
 import { dcUniverseInfinite } from '../sources/adapters/dc-universe-infinite.js';
 import { googlePlayBooks } from '../sources/adapters/google-play-books.js';
-import type { LookupSource } from '../sources/types.js';
+import type { CatalogEntry, CatalogSource, LookupSource } from '../sources/types.js';
 
 // The whole run loop against a throwaway database and a local server playing each site.
 const fixture = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures', name), 'utf8');
@@ -55,6 +55,8 @@ const ids = {
   saga: new Types.ObjectId(),
   dropped: new Types.ObjectId(),
   lead: new Types.ObjectId(),
+  bullets: new Types.ObjectId(),
+  firestorm: new Types.ObjectId(),
 };
 const dc = (uuid: string, status: string) => ({
   status,
@@ -337,6 +339,19 @@ describe('adding new series', () => {
     });
   });
 
+  it('with knownTitlesOnly, skips a title JRC lacks without reading its page', async () => {
+    routes.delete(MYSTERY_PAGE);
+    const source = { ...fast(dcUniverseInfinite(base)), knownTitlesOnly: true };
+    const results = await runOnce({ sources: [source] });
+    expect(results['dc-universe-infinite']).toMatchObject({
+      listed: 4,
+      found: 3,
+      added: 0,
+      review: 0,
+      gone: 0,
+    });
+  });
+
   it('skips a listed series whose page is gone', async () => {
     routes.delete(MYSTERY_PAGE);
     const results = await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
@@ -379,6 +394,68 @@ describe('adding new series', () => {
   });
 });
 
+describe('undated volumes', () => {
+  // A stand-in catalog source that lists these entries.
+  const listing = (entries: CatalogEntry[], extra: Partial<CatalogSource> = {}): CatalogSource => ({
+    kind: 'catalog',
+    service: 'globalcomix',
+    intervalHours: 168,
+    respectRobots: false,
+    minDelayMs: 0,
+    async *list() {
+      yield* entries;
+    },
+    ...extra,
+  });
+  const listed = (nativeId: string, title: string) => ({
+    nativeId,
+    url: `https://gc.example/c/${nativeId}`,
+    title,
+    publisher: 'DC',
+  });
+  const entries = [
+    listed('1', '100 Bullets (1999-)'),
+    listed('2', 'Firestorm (1978-)'),
+    listed('3', 'Firestorm (2004-)'),
+  ];
+  beforeEach(async () => {
+    await volumeModel.insertMany(
+      [
+        [ids.bullets, '100 BULLETS', '100bullets'],
+        [ids.firestorm, 'FIRESTORM', 'firestorm'],
+      ].map(([_id, title, titleKey]) => ({
+        _id,
+        title,
+        titleKey,
+        slug: titleKey,
+        publisher: 'DC',
+        searchText: String(title).toLowerCase(),
+        availability: {},
+      }))
+    );
+  });
+
+  it('links one to the only dated series listed for it, and reviews one with several', async () => {
+    const results = await runOnce({ sources: [listing(entries)] });
+    expect(results.globalcomix).toMatchObject({ listed: 3, found: 1, review: 1 });
+    expect(await entry(ids.bullets, 'globalcomix')).toMatchObject({
+      status: 'listed',
+      nativeId: '1',
+    });
+    expect(await reviewItemModel.findOne({ service: 'globalcomix' }).lean()).toMatchObject({
+      volumeId: ids.firestorm,
+      proposed: { reason: 'ambiguous' },
+    });
+  });
+
+  it("with knownTitlesOnly, drops what it isn't sure of instead of reviewing it", async () => {
+    const source = listing([...entries, listed('4', 'Batman (1940-)')], { knownTitlesOnly: true });
+    const results = await runOnce({ sources: [source] });
+    expect(results.globalcomix).toMatchObject({ listed: 4, found: 1, review: 0 });
+    expect(await reviewItemModel.countDocuments()).toBe(0);
+  });
+});
+
 describe('a long listing near the deadline', () => {
   it("skips the source for this run instead of starting a listing it can't finish", async () => {
     const source = { ...fast(dcUniverseInfinite(base)), listingMs: 60_000 };
@@ -403,16 +480,12 @@ describe('lookup run (Apple Books)', () => {
       { $set: { checkRequestedAt: new Date(Date.now() - 1000) } }
     );
     const results = await runOnce({ sources: [{ ...fast(appleBooks(base)), perRun: 2 }] });
-    expect(results['apple-books']).toMatchObject({ checked: 3 });
-    // No year on Apple's side and a year on ours: a match, but one Mike reviews.
-    const item = await reviewItemModel.findOne({ service: 'apple-books' }).lean();
-    expect(item?.proposed).toMatchObject({
-      listing: {
-        url: 'https://books.apple.com/us/book/saga-1/id1001',
-        issuesAvailable: 2,
-        terms: ['purchase'],
-      },
-    });
+    expect(results['apple-books']).toMatchObject({ checked: 3, inconclusive: 1 });
+    // Only undated items for a volume with a year: no answer, and nothing for review.
+    expect(
+      await checkModel.findOne({ service: 'apple-books', volumeId: ids.saga }).lean()
+    ).toMatchObject({ outcome: 'skipped', message: 'unsure match: Saga #1' });
+    expect(await reviewItemModel.countDocuments({ service: 'apple-books' })).toBe(0);
     expect((await volumeModel.findById(ids.saga).lean())?.checkRequestedAt).toBeUndefined();
     expect(await volumeModel.countDocuments({ 'lastChecked.apple-books': { $exists: true } })).toBe(
       3
@@ -537,7 +610,6 @@ describe.skipIf(!hasChrome)('browser path', { timeout: 60_000 }, () => {
         if (title !== `${volume.title} (${volume.startYear})`) return { outcome: 'not_found' };
         return {
           outcome: 'found',
-          confident: true,
           entry: { nativeId: id, url: page.url, issuesAvailable: Number(issues) },
         };
       },

@@ -1,6 +1,8 @@
 import { appleBooks } from './adapters/apple-books.js';
 import { dcUniverseInfinite } from './adapters/dc-universe-infinite.js';
+import { globalcomix } from './adapters/globalcomix.js';
 import { googlePlayBooks } from './adapters/google-play-books.js';
+import { hoopla } from './adapters/hoopla.js';
 import { marvelComicsApp } from './adapters/marvel-comics-app.js';
 import type { Source } from './types.js';
 
@@ -11,4 +13,6 @@ export const sources = (): Source[] => [
   dcUniverseInfinite(),
   appleBooks(),
   googlePlayBooks(),
+  hoopla(),
+  globalcomix(),
 ];

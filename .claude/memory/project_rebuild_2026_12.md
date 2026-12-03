@@ -42,11 +42,46 @@ screens (`4534573`), worker (`899bfd8`), failure log (`3a30b31`). Nothing is pus
   1 in 90 sitemap entries. On the 2023 catalog the first run confirms 1,783 links, retires 174
   leads the sitemap dropped, adds 256 series, and queues 17 for review (mostly 2023 DC volumes
   with no year); it takes about 9 minutes, later runs under a minute.
-- **Still unverified against live sites:** the Apple and Google adapters (synthetic fixtures,
-  `packages/worker/src/__tests__/fixtures/README.md`). Hoopla, Libby, Kindle, VIZ,
-  Webtoon, GlobalComix, Sweet Shop, and Silver Sprocket have no adapter yet. Hoopla notes: search
-  (`/search?q=`) and title pages are allowed by robots.txt; series pages are server-rendered with
-  each trade's issue range; its sitemaps don't separate comics from other media.
+- **Apple Books** (live 2026-12-03, from the worker container): on 100 random volumes, 24 found,
+  52 not found, 24 inconclusive (13 hit the 200-result cap, 11 unsure), 0 for review. Found
+  results checked by hand look right. Apple sells Marvel mostly as collections named without a
+  series year ("Gambit Vol. 1"), so most Marvel volumes come back unsure; DC and Image name issues
+  with the series year. A first pass (before `itemsForVolume` preferred dated items and lookups
+  stopped queuing reviews) sent 19 of 100 to review, over 1,000 a week. From Claude sessions on
+  Mike's Mac, TLS to any `*.apple.com` host stalls (TCP connects); the Docker container is fine.
+- **Lookups never queue reviews** (2026-12-03): a lookup returns `found` only when sure, and
+  `inconclusive` otherwise; Mike ruled out manual curation. Catalog sources still queue uncertain
+  matches, and `knownTitlesOnly` makes a big mostly-unrelated catalog (GlobalComix) skip titles JRC
+  lacks before describing them.
+- **Google Books** needs an API key: keyless requests land on a shared project with a daily quota
+  of 0 (HTTP 429). With a key the default quota is 1,000 a day, so `perRun` is 40 an hour.
+  Mike creates the key (`GOOGLE_BOOKS_KEY`); Claude doesn't create keys or accounts.
+- **Hoopla** (lookup, live 2026-12-03): one GET per 100 results to Hoopla's GraphQL gateway
+  (`patron-api-gateway.hoopladigital.com`, no robots.txt; it backs the allowed `/search?q=&kindId=10`)
+  with `apollo-require-preflight: true`, the header its CSRF error asks for. No Chrome, no login, no
+  Hoopla client name. About 1.1 requests and 3 s per volume. Sure only for one same-publisher series
+  named with the volume's start year (end year breaks ties), or undated and first released that
+  year with every result read. On 40 random volumes: 9 found, 24 not found, 7 inconclusive, none
+  wrong among those checked by hand. `issuesAvailable` counts Hoopla's series, which can lump runs.
+  Nobody has read Hoopla's terms of use yet.
+- **GlobalComix** (catalog, weekly, `knownTitlesOnly`, live 2026-12-03): it carries DC (2,467
+  comics), Marvel (380), and Top Cow (76) publisher catalogs besides ~34,000 independent ones. The
+  adapter renders each publisher page (`/a/dc`, `/a/marvel`, `/a/top-cow`) in Chrome and reads the
+  catalog API pages the site loads while scrolling (the API answers plain requests with 400), about
+  5 minutes. Terms come from each comic's free, Gold, and for-sale counts on every run: DC series
+  there are sold one by one, not in Gold. Per-series pages (0.4 to 6.7 MB, ~2,100 title matches)
+  were too slow to describe. On the 2023 catalog: 2,923 listed, 1,568 found, 0 reviews. Most finds link a 2023
+  DC volume with no year to the one dated GlobalComix series of its title (`undated-volume`); 25 of
+  28 checkable ones match the year on DC's own page exactly, the other 3 are a year or two off.
+- **Investigated 2026-12-03, no adapter yet:** Sweet Shop (2,801 series in `sitemap-series.xml`; a
+  series spans several volumes, so mapping needs issue dates). DriveThruComics challenges the bot
+  even on robots.txt (readers get through): blocked, not worked around. IDW's own site is a
+  physical Shopify store (2 of 635 products digital): not a source. Libby, Kindle, VIZ, Webtoon,
+  Sweet Shop, and Silver Sprocket have no adapter yet.
+- **Undated volumes** (2026-12-03): most 2023 DC volumes have no start year. A catalog listing
+  dated like "100 Bullets (1999-)" whose title's only JRC volume is undated (same publisher, not
+  linked elsewhere) is held until the listing ends, then linked if it's the only such listing for
+  that volume; several go to review (dropped for `knownTitlesOnly`).
 - **Automation identifies itself and never works around blocks** (Claude's line): honest
   User-Agent, robots.txt, pacing; no captcha solving, fingerprint spoofing, or proxy rotation.
 - The 2023 links are hidden leads until a check confirms them, so a fresh deploy shows little

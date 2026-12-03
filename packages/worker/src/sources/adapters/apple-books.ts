@@ -3,8 +3,9 @@ import { PageChangedError, type LookupSource } from '../types.js';
 import { itemsForVolume, storeEntry } from './books.js';
 
 // Apple Books through Apple's public, keyless Search API (about 20 calls a minute). Comics appear
-// as ebooks in the "Comics & Graphic Novels" genre, one item per issue or collection.
-// Built from Apple's documented response format; not yet run against the live API.
+// as ebooks in the "Comics & Graphic Novels" genre, one item per issue or collection. Checked live
+// 2026-12-03: DC and Image name issues with the series year ("Fairest (2012-2015) #9"), but Marvel
+// sells mostly undated collections ("Gambit Vol. 1"), so most Marvel volumes come back inconclusive.
 
 interface AppleItem {
   kind?: string;
@@ -55,10 +56,10 @@ export const appleBooks = (
     const first = matched.reduce((a, b) =>
       (a.trackId ?? Infinity) <= (b.trackId ?? Infinity) ? a : b
     );
+    // Not sure it's this volume (undated collections, several series): no answer rather than a guess.
+    if (!confident) return { outcome: 'inconclusive', reason: `unsure match: ${first.trackName}` };
     return {
       outcome: 'found',
-      confident,
-      foundTitle: first.trackName,
       entry: storeEntry(
         {
           nativeId: `apple:${first.trackId}`,

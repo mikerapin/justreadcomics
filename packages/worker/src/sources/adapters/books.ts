@@ -24,25 +24,26 @@ export const parseStoreTitle = (name: string) => {
 };
 
 /**
- * Items whose title is this volume's title. When both sides name a start year they must agree.
- * Confident when the store names our start year (or neither side has one) and the full title
- * matched; a match only after dropping a subtitle is never confident.
+ * Items whose title is this volume's title; when both sides name a start year they must agree.
+ * Confident when the store names our start year, or we have none and the store names at most one.
+ * Undated items count only when nothing dated confirms the volume: a store's undated "Gambit Vol. 1"
+ * can't say which Gambit it is. A match only after dropping a subtitle is never confident.
  */
 export const itemsForVolume = <T>(items: T[], nameOf: (item: T) => string, volume: VolumeRef) => {
-  const matched: T[] = [];
-  let yearConfirmed = false;
-  let subtitleDropped = false;
-  for (const item of items) {
-    const parsed = parseStoreTitle(nameOf(item));
-    const full = toTitleKey(parsed.title) === volume.titleKey;
-    if (!full && toTitleKey(parsed.shortTitle) !== volume.titleKey) continue;
-    if (parsed.startYear && volume.startYear && parsed.startYear !== volume.startYear) continue;
-    if (parsed.startYear && parsed.startYear === volume.startYear) yearConfirmed = true;
-    if (!full) subtitleDropped = true;
-    matched.push(item);
-  }
-  const confident = matched.length > 0 && !subtitleDropped && (yearConfirmed || !volume.startYear);
-  return { matched, confident };
+  const parsed = items.map(item => ({ item, name: parseStoreTitle(nameOf(item)) }));
+  const yearAgrees = ({ name }: (typeof parsed)[number]) =>
+    !name.startYear || !volume.startYear || name.startYear === volume.startYear;
+  const titled = (key: 'title' | 'shortTitle') =>
+    parsed.filter(p => toTitleKey(p.name[key]) === volume.titleKey && yearAgrees(p));
+  const full = titled('title');
+  if (!full.length) return { matched: titled('shortTitle').map(p => p.item), confident: false };
+  const dated = full.filter(p => p.name.startYear);
+  if (volume.startYear)
+    return dated.length
+      ? { matched: dated.map(p => p.item), confident: true }
+      : { matched: full.map(p => p.item), confident: false };
+  const years = new Set(dated.map(p => p.name.startYear));
+  return { matched: full.map(p => p.item), confident: years.size <= 1 };
 };
 
 export const countIssues = (names: string[]) =>

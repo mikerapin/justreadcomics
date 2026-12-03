@@ -13,7 +13,7 @@ export type MatchResult =
       volumes?: undefined;
       volume?: VolumeRef;
       confident: false;
-      reason: 'ambiguous' | 'year-mismatch' | 'no-title-match' | 'id-conflict';
+      reason: 'ambiguous' | 'year-mismatch' | 'undated-volume' | 'no-title-match' | 'id-conflict';
     };
 
 /** A service's existing links and every volume by title, for matching listings. */
@@ -84,6 +84,8 @@ export const isNewVolume = (entry: CatalogEntry, index: MatchIndex) => {
   return similar.every(v => !!startYear && !!v.startYear && Math.abs(v.startYear - startYear) > 1);
 };
 
+const samePublisher = (a?: string, b?: string) => !a || !b || toTitleKey(a) === toTitleKey(b);
+
 /** The service ID a volume's current link carries, if any. */
 const linkedId = (volume: VolumeRef, nativeIdFromUrl?: (url: string) => string | undefined) =>
   volume.current ? (volume.current.nativeId ?? nativeIdFromUrl?.(volume.current.url)) : undefined;
@@ -120,12 +122,17 @@ export const matchEntry = (
     const sameYear = candidates.filter(v => v.startYear === startYear);
     if (sameYear.length === 1) return pick(sameYear[0], 'title-year');
     if (sameYear.length > 1) return { volume: sameYear[0], confident: false, reason: 'ambiguous' };
-    // A one-volume title with no year on our side is still a fair guess, but worth a look.
-    return {
-      volume: candidates.length === 1 ? candidates[0] : undefined,
-      confident: false,
-      reason: 'year-mismatch',
-    };
+    const only = candidates.length === 1 ? candidates[0] : undefined;
+    // The title's only volume has no year (most 2023 DC volumes): this series, unless the listing
+    // names more than one of that title. The run decides once it has seen the whole listing.
+    if (
+      only &&
+      !only.startYear &&
+      !linkedId(only, nativeIdFromUrl) &&
+      samePublisher(entry.publisher, only.publisher)
+    )
+      return { volume: only, confident: false, reason: 'undated-volume' };
+    return { volume: only, confident: false, reason: 'year-mismatch' };
   }
   if (candidates.length === 1 && !candidates[0].startYear)
     return pick(candidates[0], 'only-volume');
