@@ -2,9 +2,9 @@ import { PageChangedError, type LookupSource } from '../types.js';
 
 import { itemsForVolume, storeEntry } from './books.js';
 
-// Google Play Books through the Google Books API v1. Works without a key at low volume;
-// GOOGLE_BOOKS_KEY raises the quota and is sent as a header, never in the URL. Built from Google's
-// documented response format; not yet run against the live API.
+// Google Play Books through the Google Books API v1. Needs GOOGLE_BOOKS_KEY (the worker skips this
+// source without one), sent as a header, never in the URL. Built from Google's documented response
+// format; checked live only far enough to see keyless requests refused (HTTP 429, 2026-12-03).
 
 interface GoogleItem {
   id?: string;

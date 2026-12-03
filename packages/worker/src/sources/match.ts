@@ -92,8 +92,8 @@ const linkedId = (volume: VolumeRef, nativeIdFromUrl?: (url: string) => string |
 
 /**
  * Matches one listing to volumes. Confident only when the service's own ID or URL already points at
- * volumes, or title and start year agree with exactly one volume that isn't linked to a different
- * listing. Anything else goes to review.
+ * volumes, or title and start year agree with exactly one volume from the listing's publisher that
+ * isn't linked to a different listing. Anything else is uncertain.
  */
 export const matchEntry = (
   entry: CatalogEntry,
@@ -107,7 +107,10 @@ export const matchEntry = (
 
   const parsed = parseVolumeName(entry.title);
   const startYear = entry.startYear ?? parsed.startYear;
-  const candidates = index.byTitleKey.get(toTitleKey(parsed.title)) ?? [];
+  // VIZ's "Black Cat" isn't Marvel's: a title matches only a volume from the same publisher.
+  const candidates = (index.byTitleKey.get(toTitleKey(parsed.title)) ?? []).filter(v =>
+    samePublisher(entry.publisher, v.publisher)
+  );
   if (!candidates.length) return { confident: false, reason: 'no-title-match' };
 
   const pick = (volume: VolumeRef, reason: 'title-year' | 'only-volume'): MatchResult => {
@@ -125,12 +128,7 @@ export const matchEntry = (
     const only = candidates.length === 1 ? candidates[0] : undefined;
     // The title's only volume has no year (most 2023 DC volumes): this series, unless the listing
     // names more than one of that title. The run decides once it has seen the whole listing.
-    if (
-      only &&
-      !only.startYear &&
-      !linkedId(only, nativeIdFromUrl) &&
-      samePublisher(entry.publisher, only.publisher)
-    )
+    if (only && !only.startYear && !linkedId(only, nativeIdFromUrl))
       return { volume: only, confident: false, reason: 'undated-volume' };
     return { volume: only, confident: false, reason: 'year-mismatch' };
   }

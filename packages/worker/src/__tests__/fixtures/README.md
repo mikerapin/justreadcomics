@@ -14,6 +14,8 @@ Saved from the live site and trimmed to under 20 KB.
 - `globalcomix-catalog-page.json`, `globalcomix-publisher-page.html`: one page of GlobalComix's
   publisher catalog API (Top Cow) and the publisher page that embeds it, saved 2026-12-03, cut to a
   few comics.
+- `viz-shonenjump-series.html`: VIZ's Shonen Jump vault list
+  (`/manga-books/shonenjump/section/free-chapters`), saved 2026-12-03, cut to four series.
 
 ## Synthetic
 

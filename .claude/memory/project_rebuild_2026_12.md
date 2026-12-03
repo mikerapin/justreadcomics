@@ -54,7 +54,8 @@ screens (`4534573`), worker (`899bfd8`), failure log (`3a30b31`). Nothing is pus
   matches, and `knownTitlesOnly` makes a big mostly-unrelated catalog (GlobalComix) skip titles JRC
   lacks before describing them.
 - **Google Books** needs an API key: keyless requests land on a shared project with a daily quota
-  of 0 (HTTP 429). With a key the default quota is 1,000 a day, so `perRun` is 40 an hour.
+  of 0 (HTTP 429), so the worker runs Google only when `GOOGLE_BOOKS_KEY` is set. With a key the
+  default quota is 1,000 a day, so `perRun` is 40 an hour.
   Mike creates the key (`GOOGLE_BOOKS_KEY`); Claude doesn't create keys or accounts.
 - **Hoopla** (lookup, live 2026-12-03): one GET per 100 results to Hoopla's GraphQL gateway
   (`patron-api-gateway.hoopladigital.com`, no robots.txt; it backs the allowed `/search?q=&kindId=10`)
@@ -73,11 +74,21 @@ screens (`4534573`), worker (`899bfd8`), failure log (`3a30b31`). Nothing is pus
   were too slow to describe. On the 2023 catalog: 2,923 listed, 1,568 found, 0 reviews. Most finds link a 2023
   DC volume with no year to the one dated GlobalComix series of its title (`undated-volume`); 25 of
   28 checkable ones match the year on DC's own page exactly, the other 3 are a year or two off.
+- **VIZ** (catalog, weekly, `addsUnmatched`, live 2026-12-03): two plain HTML pages,
+  `/manga-books/shonenjump/section/free-chapters` (287 series) and
+  `/manga-books/vizmanga/section/free-chapters` (258), list every series in each membership's
+  chapter vault with name and slug, no year. robots.txt disallows `/search` (and `series_titles.js`
+  under it) and `/*/more`. JRC had no manga, so the first run adds 541 VIZ Media volumes without a
+  year and sends 4 title collisions to review (Black Cat, Wolverine: Snikt!, Black Bird, I.O.N);
+  later runs match all by slug, about 5 s. Not covered: VIZ's digital volumes for purchase.
+- **Titles match only within a publisher** (2026-12-03): `matchEntry` ignores volumes from another
+  publisher; `isNewVolume` still looks across publishers, so a title another publisher already uses
+  goes to review rather than becoming a second volume.
 - **Investigated 2026-12-03, no adapter yet:** Sweet Shop (2,801 series in `sitemap-series.xml`; a
   series spans several volumes, so mapping needs issue dates). DriveThruComics challenges the bot
   even on robots.txt (readers get through): blocked, not worked around. IDW's own site is a
-  physical Shopify store (2 of 635 products digital): not a source. Libby, Kindle, VIZ, Webtoon,
-  Sweet Shop, and Silver Sprocket have no adapter yet.
+  physical Shopify store (2 of 635 products digital): not a source. Libby, Kindle, Webtoon, Sweet
+  Shop, and Silver Sprocket have no adapter yet.
 - **Undated volumes** (2026-12-03): most 2023 DC volumes have no start year. A catalog listing
   dated like "100 Bullets (1999-)" whose title's only JRC volume is undated (same publisher, not
   linked elsewhere) is held until the listing ends, then linked if it's the only such listing for

@@ -148,6 +148,18 @@ describe('matching', () => {
     });
   });
 
+  it("never matches a title from another publisher (VIZ's Black Cat isn't Marvel's)", () => {
+    const marvel = buildIndex([{ ...vol('cat', 'blackcat'), publisher: 'Marvel' }]);
+    const listing = { nativeId: 'n7', url: 'u', title: 'Black Cat' };
+    expect(matchEntry({ ...listing, publisher: 'VIZ Media' }, marvel)).toMatchObject({
+      confident: false,
+      reason: 'no-title-match',
+    });
+    expect(matchEntry({ ...listing, publisher: 'Marvel' }, marvel)).toMatchObject({
+      confident: true,
+    });
+  });
+
   it("marks a dated listing for a title's only, undated volume from the same publisher", () => {
     const fromDc = { ...vol('bullets', '100bullets'), publisher: 'DC' };
     const undated = buildIndex([fromDc]);
@@ -158,7 +170,7 @@ describe('matching', () => {
       volume: { id: 'bullets' },
     });
     expect(matchEntry({ ...listing, publisher: 'Marvel' }, undated)).toMatchObject({
-      reason: 'year-mismatch',
+      reason: 'no-title-match',
     });
   });
 
