@@ -205,6 +205,7 @@ describe('catalog run (DC sitemap)', () => {
       failed: 0,
       missing: 2,
       duplicates: 0,
+      undated: 0,
     });
 
     expect(await entry(ids.batman2011)).toMatchObject({
@@ -597,23 +598,65 @@ describe('undated volumes', () => {
     );
   });
 
-  it('links one to the only dated series listed for it, and reviews one with several', async () => {
+  it('writes nothing for an undated volume that matches only by title', async () => {
     const results = await runOnce({ sources: [listing(entries)] });
-    expect(results.globalcomix).toMatchObject({ listed: 3, found: 1, review: 1 });
+    expect(results.globalcomix).toMatchObject({ listed: 3, found: 0, review: 0, undated: 3 });
+    expect(await entry(ids.bullets, 'globalcomix')).toBeUndefined();
+    expect(await entry(ids.firestorm, 'globalcomix')).toBeUndefined();
+    expect(await reviewItemModel.countDocuments()).toBe(0);
+  });
+
+  it('keeps normal miss counting for an entry the undated volume already has', async () => {
+    const url = 'https://gc.example/series/bullets-old';
+    await volumeModel.updateOne(
+      { _id: ids.bullets },
+      {
+        $set: {
+          'availability.globalcomix': {
+            status: 'listed',
+            terms: ['free'],
+            coverage: 'unknown',
+            url,
+            source: 'review',
+            firstSeenAt: new Date('2023-10-01'),
+            lastCheckedAt: new Date('2023-10-01'),
+            missedChecks: 0,
+          },
+        },
+      }
+    );
+    // The listing no longer has its URL, only a dated series of the same title.
+    await runOnce({ sources: [listing(entries)] });
+    expect(await entry(ids.bullets, 'globalcomix')).toMatchObject({
+      status: 'listed',
+      url,
+      missedChecks: 1,
+    });
+    await jobModel.deleteMany({});
+    await volumeModel.updateOne(
+      { _id: ids.bullets },
+      { $set: { 'availability.globalcomix.lastCheckedAt': new Date('2023-10-01') } }
+    );
+    await runOnce({ sources: [listing(entries)] });
+    expect(await entry(ids.bullets, 'globalcomix')).toMatchObject({ status: 'removed', url });
+  });
+
+  it('links the year-matched series once the volume has a start year', async () => {
+    await runOnce({ sources: [listing(entries)] });
+    expect(await entry(ids.bullets, 'globalcomix')).toBeUndefined();
+    await volumeModel.updateOne({ _id: ids.bullets }, { $set: { startYear: 1999 } });
+    await jobModel.deleteMany({});
+    await runOnce({ sources: [listing(entries)] });
     expect(await entry(ids.bullets, 'globalcomix')).toMatchObject({
       status: 'listed',
       nativeId: '1',
-    });
-    expect(await reviewItemModel.findOne({ service: 'globalcomix' }).lean()).toMatchObject({
-      volumeId: ids.firestorm,
-      proposed: { reason: 'ambiguous' },
     });
   });
 
   it("with knownTitlesOnly, drops what it isn't sure of instead of reviewing it", async () => {
     const source = listing([...entries, listed('4', 'Batman (1940-)')], { knownTitlesOnly: true });
     const results = await runOnce({ sources: [source] });
-    expect(results.globalcomix).toMatchObject({ listed: 4, found: 1, review: 0 });
+    expect(results.globalcomix).toMatchObject({ listed: 4, found: 0, review: 0 });
     expect(await reviewItemModel.countDocuments()).toBe(0);
   });
 });

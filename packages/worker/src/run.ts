@@ -135,10 +135,9 @@ const runCatalog = async (
     failed: 0,
     missing: 0,
     duplicates: 0,
+    undated: 0,
   };
   const started = Date.now();
-  // Dated listings for an undated volume, by volume: linked once the listing shows there's only one.
-  const undated = new Map<string, { volume: VolumeRef; entries: CatalogEntry[] }>();
 
   for await (const listed of source.list(ctx)) {
     if (shouldStop(deadline))
@@ -177,10 +176,11 @@ const runCatalog = async (
         await recordFound(run, service, volume, entry, 0, 'match');
         stats.found += 1;
       }
-    } else if (match.reason === 'undated-volume' && match.volume) {
-      const pending = undated.get(match.volume.id) ?? { volume: match.volume, entries: [] };
-      pending.entries.push(entry);
-      undated.set(match.volume.id, pending);
+    } else if (match.reason === 'undated-volume') {
+      // A title match to a volume with no start year says nothing about which run it is. No entry,
+      // and the volume isn't marked seen, so what it already holds keeps its normal miss counting.
+      // It gets a link once it has a year. Counted, so a run's stats show how many were held back.
+      stats.undated += 1;
     } else if (!source.knownTitlesOnly) {
       // A series JRC doesn't have: add it, then list it like any match.
       const created =
@@ -205,26 +205,6 @@ const runCatalog = async (
       }
     }
   }
-  for (const { volume, entries } of undated.values()) {
-    if (seen.has(volume.id)) continue; // a sure match claimed it
-    if (entries.length > 1) {
-      // "Firestorm (1978-)" and "Firestorm (2004-)" for JRC's undated FIRESTORM: a person decides.
-      if (!source.knownTitlesOnly) {
-        await proposeMatch(
-          run,
-          service,
-          { volume, confident: false, reason: 'ambiguous' },
-          entries[0]
-        );
-        stats.review += 1;
-      }
-      continue;
-    }
-    seen.add(volume.id);
-    await recordFound(run, service, volume, entries[0], 0, 'match');
-    stats.found += 1;
-  }
-
   // A clean listing retires what it leaves out, so first make sure it really is the whole catalog.
   const previous = Number((job?.stats as { listed?: number } | undefined)?.listed ?? 0);
   if (!stats.listed) throw new PageChangedError('The listing returned no series');

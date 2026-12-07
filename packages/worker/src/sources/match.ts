@@ -126,8 +126,9 @@ export const matchEntry = (
     if (sameYear.length === 1) return pick(sameYear[0], 'title-year');
     if (sameYear.length > 1) return { volume: sameYear[0], confident: false, reason: 'ambiguous' };
     const only = candidates.length === 1 ? candidates[0] : undefined;
-    // The title's only volume has no year (most 2023 DC volumes): this series, unless the listing
-    // names more than one of that title. The run decides once it has seen the whole listing.
+    // The title's only volume has no year (most 2023 DC volumes) and the listing has one: no way to
+    // tell if it's the same run. The run links nothing and counts it (`stats.undated`); the volume
+    // gets a link once something gives it a year.
     if (only && !only.startYear && !linkedId(only, nativeIdFromUrl))
       return { volume: only, confident: false, reason: 'undated-volume' };
     return { volume: only, confident: false, reason: 'year-mismatch' };
