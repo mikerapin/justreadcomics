@@ -443,7 +443,10 @@ const blockedRunsOf = (job: JobRecord | null) => job?.blockedRuns ?? 0;
 const isDue = (source: Source, job: JobRecord | null, now: number) => {
   const interval = source.intervalHours * HOUR;
   if (job?.lastError && job.lastRunAt) {
-    const wait = blockedRunsOf(job) ? interval : Math.min(interval, 24 * HOUR);
+    // A block waits a full interval. A run cut off before its first request kept the count, but the
+    // site saw nothing, so it retries like any other failure.
+    const blocked = blockedRunsOf(job) > 0 && !job.cutOff;
+    const wait = blocked ? interval : Math.min(interval, 24 * HOUR);
     return job.lastRunAt.getTime() + wait - DUE_SLACK_MS <= now;
   }
   return !job?.lastSuccessAt || job.lastSuccessAt.getTime() + interval - DUE_SLACK_MS <= now;

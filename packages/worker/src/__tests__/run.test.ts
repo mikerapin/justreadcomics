@@ -1244,6 +1244,22 @@ describe('a blocked source', () => {
     expect(calls.n).toBe(2);
   });
 
+  it("doesn't make a run cut off before its first request wait a full interval", async () => {
+    const catalog = { n: 0 };
+    // Blocked once (a week ago, 7-day source), then cut off before fetching when it came due.
+    await jobModel.create({
+      _id: 'viz',
+      intervalHours: 168,
+      blockedRuns: 1,
+      cutOff: true,
+      lastError: 'viz: not enough of the run left for its listing',
+      lastRunAt: new Date(Date.now() - 2 * 24 * 3_600_000),
+    });
+    await runOnce({ sources: [blockedCatalog(catalog)] });
+    // The site saw no request, so the 24-hour retry applies, not another week.
+    expect(catalog.n).toBe(1);
+  });
+
   it('keeps the block count through a run cut off before its first request', async () => {
     const catalog = { n: 0 };
     await jobModel.create({ _id: 'viz', intervalHours: 168, blockedRuns: 1, lastError: 'x' });
