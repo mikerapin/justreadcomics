@@ -25,11 +25,17 @@ export const parseStoreTitle = (name: string) => {
 
 /**
  * Items whose title is this volume's title; when both sides name a start year they must agree.
- * Confident when the store names our start year, or we have none and the store names at most one.
+ * Confident when the store names our start year, or we have none, no matching item is dated, and
+ * the store names each item's publisher as ours (`publisherOf`; Apple has no such field).
  * Undated items count only when nothing dated confirms the volume: a store's undated "Gambit Vol. 1"
  * can't say which Gambit it is. A match only after dropping a subtitle is never confident.
  */
-export const itemsForVolume = <T>(items: T[], nameOf: (item: T) => string, volume: VolumeRef) => {
+export const itemsForVolume = <T>(
+  items: T[],
+  nameOf: (item: T) => string,
+  volume: VolumeRef,
+  publisherOf?: (item: T) => string | undefined
+) => {
   const parsed = items.map(item => ({ item, name: parseStoreTitle(nameOf(item)) }));
   const yearAgrees = ({ name }: (typeof parsed)[number]) =>
     !name.startYear || !volume.startYear || name.startYear === volume.startYear;
@@ -42,8 +48,43 @@ export const itemsForVolume = <T>(items: T[], nameOf: (item: T) => string, volum
     return dated.length
       ? { matched: dated.map(p => p.item), confident: true }
       : { matched: full.map(p => p.item), confident: false };
-  const years = new Set(dated.map(p => p.name.startYear));
-  return { matched: full.map(p => p.item), confident: years.size <= 1 };
+  // No year of ours: a dated item belongs to some series we can't identify (any publisher's), so
+  // the answer is unsure. With only undated items, the title alone doesn't say whose "Monster" it
+  // is: sure only when the store names a publisher and every item's is this volume's.
+  const publisherAgrees = (item: T) => {
+    const theirs = publisherKey(publisherOf?.(item));
+    return !!theirs && theirs === publisherKey(volume.publisher);
+  };
+  return {
+    matched: full.map(p => p.item),
+    confident: dated.length === 0 && !!publisherOf && full.every(p => publisherAgrees(p.item)),
+  };
+};
+
+const CORPORATE = new Set([
+  'comics',
+  'media',
+  'llc',
+  'inc',
+  'publishing',
+  'entertainment',
+  'co',
+  'ltd',
+  'books',
+  'studios',
+  'usa',
+  'press',
+  'group',
+]);
+
+/** "VIZ Media LLC" and "VIZ Media" are both "viz"; "Mad Cave Studios" stays whole, not "dc" inside it. */
+const publisherKey = (name?: string) => {
+  const words = (name ?? '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  while (words.length > 1 && CORPORATE.has(words[words.length - 1])) words.pop();
+  return words.join(' ');
 };
 
 export const countIssues = (names: string[]) =>

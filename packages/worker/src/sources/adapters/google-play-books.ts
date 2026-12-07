@@ -8,7 +8,7 @@ import { itemsForVolume, storeEntry } from './books.js';
 
 interface GoogleItem {
   id?: string;
-  volumeInfo?: { title?: string };
+  volumeInfo?: { title?: string; publisher?: string };
   saleInfo?: { saleability?: string; buyLink?: string };
 }
 
@@ -47,7 +47,12 @@ export const googlePlayBooks = (
         (item.saleInfo.saleability === 'FOR_SALE' || item.saleInfo.saleability === 'FREE')
     );
     const name = (item: GoogleItem) => item.volumeInfo?.title as string;
-    const { matched, confident } = itemsForVolume(forSale, name, volume);
+    const { matched, confident } = itemsForVolume(
+      forSale,
+      name,
+      volume,
+      item => item.volumeInfo?.publisher
+    );
     if (!matched.length) {
       // More results than one page holds may hide the one we want: no answer, not "not carried".
       return data.totalItems > items.length

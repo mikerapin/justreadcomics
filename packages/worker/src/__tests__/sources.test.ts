@@ -5,6 +5,8 @@ import { toTitleKey } from '@justreadcomics/common/dist/catalog.js';
 import { describe, expect, it } from 'vitest';
 
 import { ItemTimeoutError } from '../browser.js';
+import { appleBooks } from '../sources/adapters/apple-books.js';
+import { googlePlayBooks } from '../sources/adapters/google-play-books.js';
 import { parseStoreTitle, itemsForVolume } from '../sources/adapters/books.js';
 import {
   nativeIdFromUrl,
@@ -14,7 +16,12 @@ import {
 import { failureTypeOf, signatureOf } from '../sources/classify.js';
 import { buildIndex, isNewVolume, matchEntry } from '../sources/match.js';
 import { parseRobots } from '../sources/robots.js';
-import { BlockedError, PageChangedError, type VolumeRef } from '../sources/types.js';
+import {
+  BlockedError,
+  PageChangedError,
+  type SourceContext,
+  type VolumeRef,
+} from '../sources/types.js';
 
 describe('robots.txt', () => {
   const text = `User-agent: *\nDisallow: /search\nAllow: /search/help\nCrawl-delay: 5\n\nUser-agent: JustReadComicsBot\nDisallow: /private`;
@@ -231,10 +238,47 @@ describe('store titles', () => {
     });
   });
 
-  it('without a year of ours, is sure only when the store names at most one series year', () => {
+  it('without a year of ours, is never sure when any matching item is dated', () => {
     const fairest = { id: '1', title: 'Fairest', titleKey: 'fairest' };
     expect(
       itemsForVolume(['Fairest (2012-2015) #9', 'Fairest Vol. 1'], n => n, fairest)
+    ).toMatchObject({ confident: false });
+    // Undated items only: the title alone doesn't say whose series it is.
+    expect(itemsForVolume(['Fairest Vol. 1'], n => n, fairest)).toMatchObject({ confident: false });
+    const vizMonster = { id: '3', title: 'Monster', titleKey: 'monster', publisher: 'VIZ Media' };
+    const publisherOf = (n: string) => (n.startsWith('V:') ? 'VIZ Media LLC' : 'Image Comics');
+    const nameOf = (n: string) => n.slice(2);
+    expect(itemsForVolume(['V:Monster, Vol. 1'], nameOf, vizMonster, publisherOf)).toMatchObject({
+      confident: true,
+    });
+    expect(
+      itemsForVolume(['V:Monster, Vol. 1', 'I:Monster Vol. 1'], nameOf, vizMonster, publisherOf)
+    ).toMatchObject({ confident: false });
+    expect(
+      itemsForVolume(['V:Monster, Vol. 1'], nameOf, vizMonster, () => undefined)
+    ).toMatchObject({ confident: false });
+    // Whole names, not substrings: "dc" is inside "Mad Cave Studios".
+    const dcVolume = { id: '4', title: 'Monster', titleKey: 'monster', publisher: 'DC' };
+    expect(
+      itemsForVolume(['V:Monster, Vol. 1'], nameOf, dcVolume, () => 'Mad Cave Studios')
+    ).toMatchObject({ confident: false });
+    // Trailing corporate words don't make a different publisher.
+    for (const [ours, theirs] of [
+      ['Dark Horse Comics', 'Dark Horse Books'],
+      ['BOOM!', 'BOOM! Studios'],
+      ['Kodansha', 'Kodansha USA'],
+      ['Seven Seas', 'Seven Seas Entertainment, LLC'],
+    ])
+      expect(
+        itemsForVolume(
+          ['V:Monster, Vol. 1'],
+          nameOf,
+          { ...dcVolume, publisher: ours },
+          () => theirs
+        )
+      ).toMatchObject({ confident: true });
+    expect(
+      itemsForVolume(['V:Monster, Vol. 1'], nameOf, dcVolume, () => 'DC Comics')
     ).toMatchObject({ confident: true });
     const birds = { id: '2', title: 'Birds of Prey', titleKey: 'birdsofprey' };
     expect(
@@ -247,7 +291,7 @@ describe('store titles', () => {
     const items = ["Superman '78 (2021-2022) #1", "Superman '78: The Metal Curtain (2023) #1"];
     expect(itemsForVolume(items, n => n, superman78)).toEqual({
       matched: ["Superman '78 (2021-2022) #1"],
-      confident: true,
+      confident: false, // our volume is undated and this one is dated: unsure whose run it is
     });
   });
 
@@ -257,10 +301,79 @@ describe('store titles', () => {
       matched: ['Batman: Year One #1'],
       confident: false,
     });
-    const yearOne = { id: '2', title: 'Batman: Year One', titleKey: 'batmanyearone' };
-    expect(itemsForVolume(['Batman: Year One #1'], n => n, yearOne)).toMatchObject({
-      confident: true,
+    const yearOne = {
+      id: '2',
+      title: 'Batman: Year One',
+      titleKey: 'batmanyearone',
+      publisher: 'DC',
+    };
+    expect(
+      itemsForVolume(
+        ['Batman: Year One #1'],
+        n => n,
+        yearOne,
+        () => 'DC Comics'
+      )
+    ).toMatchObject({ confident: true });
+  });
+
+  it('Apple: an undated volume is inconclusive when the store names another dated series', async () => {
+    const book = (trackId: number, trackName: string) => ({
+      trackId,
+      trackName,
+      trackViewUrl: `https://books.apple.com/b/${trackId}`,
+      genres: ['Comics & Graphic Novels'],
+      price: 1.99,
     });
+    const results = [
+      book(1, 'Monster (2017) #1'),
+      book(2, 'Monster (2017) #2'),
+      book(9, 'Monster, Vol. 1'),
+    ];
+    const ctx = {
+      fetchPage: async (url: string) => ({
+        url,
+        status: 200,
+        body: JSON.stringify({ results }),
+        contentType: 'application/json',
+      }),
+    } as unknown as SourceContext;
+    const res = await appleBooks('http://x').lookup(ctx, {
+      id: 'v',
+      title: 'Monster',
+      titleKey: 'monster',
+      publisher: 'VIZ Media',
+    });
+    expect(res.outcome).toBe('inconclusive');
+  });
+
+  it.each([
+    ['names the same publisher', 'VIZ Media LLC', 'found'],
+    ['names another publisher', 'Image Comics', 'inconclusive'],
+    ['names no publisher', undefined, 'inconclusive'],
+  ])('Google: an undated volume whose only match %s', async (_label, publisher, outcome) => {
+    const items = [
+      {
+        id: 'g1',
+        volumeInfo: { title: 'Monster, Vol. 1', publisher },
+        saleInfo: { saleability: 'FOR_SALE', buyLink: 'https://play.google.com/store/books/g1' },
+      },
+    ];
+    const ctx = {
+      fetchPage: async (url: string) => ({
+        url,
+        status: 200,
+        body: JSON.stringify({ totalItems: 1, items }),
+        contentType: 'application/json',
+      }),
+    } as unknown as SourceContext;
+    const res = await googlePlayBooks('http://x').lookup(ctx, {
+      id: 'v',
+      title: 'Monster',
+      titleKey: 'monster',
+      publisher: 'VIZ Media',
+    });
+    expect(res.outcome).toBe(outcome);
   });
 
   it('reads DC slugs as titles with years', () => {
