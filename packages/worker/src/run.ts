@@ -29,7 +29,7 @@ import { closeBrowser, launch } from './browser.js';
 import { failureTypeOf } from './sources/classify.js';
 import { createContext } from './sources/fetch.js';
 import { sources as allSources } from './sources/index.js';
-import { addToIndex, buildIndex, isNewVolume, matchEntry } from './sources/match.js';
+import { addToIndex, buildIndex, isNewVolume, matchEntry, samePublisher } from './sources/match.js';
 import {
   proposeMatch,
   recordFailure,
@@ -63,6 +63,12 @@ const MAX_SHRINK = 0.1;
 const SHRINK_RUNS_TO_ACCEPT = 3;
 // Blocked runs in a row after which a source stops running until someone clears `pausedAt`.
 const BLOCKED_RUNS_BEFORE_PAUSE = 2;
+// Series pages a catalog run reads per run to backfill undated volumes' years. Only volumes that
+// are due take a slot (never read cleanly, and past their retry-after date), so the first pass
+// spreads over several runs instead of one long burst of fetches.
+export const BACKFILLS_PER_RUN = 100;
+// A failed read of a series page waits this long before the volume takes a slot again.
+const BACKFILL_RETRY_MS = 7 * 24 * HOUR;
 // A volume whose lookup failed comes back this much sooner than a full rotation.
 const FAILED_RETRY_BACKDATE_MS = 3 * 24 * HOUR;
 
@@ -83,6 +89,8 @@ const toRef = (volume: VolumeRecord, service: ServiceSlug): VolumeRef => ({
   title: volume.title,
   titleKey: volume.titleKey,
   startYear: volume.startYear,
+  startYearCheckedAt: volume.startYearCheckedAt,
+  startYearRetryAfter: volume.startYearRetryAfter,
   endYear: volume.endYear,
   publisher: volume.publisher,
   current: volume.availability?.[service],
@@ -117,6 +125,8 @@ const runCatalog = async (
           title: 1,
           titleKey: 1,
           startYear: 1,
+          startYearCheckedAt: 1,
+          startYearRetryAfter: 1,
           endYear: 1,
           publisher: 1,
           [`availability.${service}`]: 1,
@@ -138,6 +148,18 @@ const runCatalog = async (
     undated: 0,
   };
   const started = Date.now();
+  let backfills = 0;
+  const describeYear = async (entry: CatalogEntry) => {
+    try {
+      return { year: (await source.describe?.(entry, ctx))?.startYear, failed: false };
+    } catch (err) {
+      // A block stops the source; any other failure costs this lookup only.
+      if (failureTypeOf(err) === 'blocked') throw err;
+      await recordFailure(run, { service, step: stepOf(err), err, url: entry.url, page: ctx.last });
+      stats.failed += 1;
+      return { year: undefined, failed: true };
+    }
+  };
 
   for await (const listed of source.list(ctx)) {
     if (shouldStop(deadline))
@@ -155,7 +177,13 @@ const runCatalog = async (
         // A block stops the source. Any other failure costs this entry, not the whole listing: it
         // goes to the failure log, and no linked volume depends on it (those match by ID).
         if (failureTypeOf(err) === 'blocked') throw err;
-        await recordFailure(run, { service, step: 'extract', err, url: entry.url, page: ctx.last });
+        await recordFailure(run, {
+          service,
+          step: stepOf(err),
+          err,
+          url: entry.url,
+          page: ctx.last,
+        });
         stats.failed += 1;
         continue;
       }
@@ -167,12 +195,74 @@ const runCatalog = async (
       match = matchEntry(entry, index, source.nativeIdFromUrl);
     }
     if (match.confident) {
+      // One page read per entry, however many volumes the ID links.
+      let read: Awaited<ReturnType<typeof describeYear>> | undefined;
       for (const volume of match.volumes) {
         if (seen.has(volume.id)) {
           stats.duplicates += 1;
           continue;
         }
         seen.add(volume.id);
+        if (
+          match.reason === 'native-id' &&
+          source.describe &&
+          !volume.startYear &&
+          !volume.startYearCheckedAt &&
+          (!volume.startYearRetryAfter || volume.startYearRetryAfter <= new Date()) &&
+          (read || backfills < BACKFILLS_PER_RUN)
+        ) {
+          // Linked to this service by ID but undated: the series page names its year. Marked once
+          // the page was read cleanly, with a year or without. A failed read sets a retry-after
+          // date, so a page that always fails doesn't take a slot every run. A block stops the run
+          // before either is written.
+          if (!read) backfills += 1;
+          read ??= await describeYear(entry);
+          const { year, failed } = read;
+          if (!failed) {
+            // Another volume with this title and year is a possible duplicate, not a year to write.
+            // "Same title" is within one publisher: Marvel's Black Cat (2019) isn't DC's.
+            const twin =
+              year &&
+              (
+                await volumeModel
+                  .find(
+                    { titleKey: volume.titleKey, startYear: year, _id: { $ne: volume.id } },
+                    { publisher: 1 }
+                  )
+                  .lean<Pick<VolumeRecord, 'publisher'>[]>()
+              ).some(other => samePublisher(volume.publisher, other.publisher));
+            if (twin) {
+              await recordFailure(run, {
+                service,
+                step: 'match',
+                err: new Error(
+                  `Start year ${year} from the series page would duplicate another volume with this title and year`
+                ),
+                volumeId: volume.id,
+                url: entry.url,
+              });
+              stats.failed += 1;
+            }
+            volume.startYearCheckedAt = new Date();
+            const writeYear = year && !twin;
+            await volumeModel.updateOne(
+              { _id: volume.id, startYear: { $exists: false } },
+              {
+                $set: {
+                  startYearCheckedAt: volume.startYearCheckedAt,
+                  ...(writeYear ? { startYear: year } : {}),
+                },
+              }
+            );
+            if (writeYear) volume.startYear = year;
+          } else {
+            volume.startYearRetryAfter = new Date(Date.now() + BACKFILL_RETRY_MS);
+            await volumeModel.updateOne(
+              { _id: volume.id },
+              { $set: { startYearRetryAfter: volume.startYearRetryAfter } }
+            );
+          }
+        }
         await recordFound(run, service, volume, entry, 0, 'match');
         stats.found += 1;
       }

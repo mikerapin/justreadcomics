@@ -23,6 +23,10 @@ export interface VolumeRef {
   title: string;
   titleKey: string;
   startYear?: number;
+  /** Set once the worker has tried to read this volume's year from its series page. */
+  startYearCheckedAt?: Date;
+  /** A failed read of the series page: not tried again before this. */
+  startYearRetryAfter?: Date;
   endYear?: number;
   publisher?: string;
   /** This service's current entry, if any. */

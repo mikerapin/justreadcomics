@@ -84,7 +84,8 @@ export const isNewVolume = (entry: CatalogEntry, index: MatchIndex) => {
   return similar.every(v => !!startYear && !!v.startYear && Math.abs(v.startYear - startYear) > 1);
 };
 
-const samePublisher = (a?: string, b?: string) => !a || !b || toTitleKey(a) === toTitleKey(b);
+export const samePublisher = (a?: string, b?: string) =>
+  !a || !b || toTitleKey(a) === toTitleKey(b);
 
 /** The service ID a volume's current link carries, if any. */
 const linkedId = (volume: VolumeRef, nativeIdFromUrl?: (url: string) => string | undefined) =>

@@ -14,6 +14,10 @@ export interface VolumeRecord {
   titleKey: string;
   slug: string;
   startYear?: number;
+  /** When the worker last tried to read this volume's start year from its series page; once is enough. */
+  startYearCheckedAt?: Date;
+  /** A failed read of the series page: the worker doesn't try again before this. */
+  startYearRetryAfter?: Date;
   endYear?: number;
   publisher?: string;
   legacyName?: string;
@@ -117,6 +121,8 @@ const volumeSchema: Schema<any> = new Schema<any>(
     titleKey: { type: String, required: true, index: true },
     slug: { type: String, required: true },
     startYear: Number,
+    startYearCheckedAt: Date,
+    startYearRetryAfter: Date,
     endYear: Number,
     publisher: String,
     legacyName: String,

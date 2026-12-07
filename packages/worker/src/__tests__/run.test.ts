@@ -14,7 +14,7 @@ import mongoose, { Types } from 'mongoose';
 import puppeteer from 'puppeteer';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { runOnce } from '../run.js';
+import { BACKFILLS_PER_RUN, runOnce } from '../run.js';
 import { appleBooks } from '../sources/adapters/apple-books.js';
 import { dcUniverseInfinite } from '../sources/adapters/dc-universe-infinite.js';
 import { googlePlayBooks } from '../sources/adapters/google-play-books.js';
@@ -554,6 +554,206 @@ describe('adding new series', () => {
     const results = await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
     expect(results['dc-universe-infinite']).toMatchObject({ error: expect.stringMatching(/403/) });
     expect(await entry(ids.lead)).toMatchObject({ status: 'unverified' });
+  });
+});
+
+describe('an undated volume linked to DC Universe Infinite', () => {
+  it("takes its start year from DC's series page", async () => {
+    const _id = new Types.ObjectId();
+    await volumeModel.create({
+      _id,
+      title: 'AQUAMAN CLASSIC',
+      titleKey: 'aquamanclassic',
+      slug: 'aquaman-classic',
+      searchText: 'aquaman classic',
+      availability: {
+        'dc-universe-infinite': dc('aaaaaaaa-0000-4000-8000-000000000003', 'unverified'),
+      },
+    });
+    await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    expect((await volumeModel.findById(_id).lean())?.startYear).toBe(2011);
+  });
+});
+
+describe('backfilling years from DC series pages', () => {
+  it('reads each undated volume page once, and no more than the cap per run', async () => {
+    const count = BACKFILLS_PER_RUN + 1;
+    const uuid = (n: number) => `bbbbbbbb-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const pages = new Map<string, number>();
+    const locs = Array.from({ length: count }, (_, n) => {
+      const path = `/comics/series/undated-${n}/${uuid(n)}`;
+      // A page that names no year: nothing to backfill, and nothing to retry next week.
+      routes.set(path, () => {
+        pages.set(path, (pages.get(path) ?? 0) + 1);
+        return { status: 200, type: 'text/html', body: dcSeriesPage('Undated', '')().body };
+      });
+      return `<url><loc>BASE${path}</loc></url>`;
+    });
+    routes.set(
+      '/sitemap-comicseries-1.xml',
+      ok(`<urlset>${locs.join('')}</urlset>`, 'application/xml')
+    );
+    await volumeModel.insertMany(
+      Array.from({ length: count }, (_, n) => ({
+        title: `UNDATED ${n}`,
+        titleKey: `undated${n}`,
+        slug: `undated-${n}`,
+        searchText: `undated ${n}`,
+        availability: { 'dc-universe-infinite': dc(uuid(n), 'unverified') },
+      }))
+    );
+    const rerun = async () => {
+      await jobModel.deleteMany({});
+      await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    };
+    await rerun();
+    expect([...pages.values()].reduce((a, b) => a + b, 0)).toBe(BACKFILLS_PER_RUN);
+    await rerun();
+    await rerun();
+    expect(pages.size).toBe(count);
+    expect(Math.max(...pages.values())).toBe(1);
+  });
+});
+
+describe('a failed series-page read during the year backfill', () => {
+  it('waits for its retry-after date, then is read again', async () => {
+    const _id = new Types.ObjectId();
+    const page = '/comics/series/aquaman/aaaaaaaa-0000-4000-8000-000000000003';
+    routes.set(
+      '/sitemap-comicseries-1.xml',
+      ok(`<urlset><url><loc>BASE${page}</loc></url></urlset>`, 'application/xml')
+    );
+    let serverError = true;
+    let reads = 0;
+    routes.set(page, req => {
+      reads += 1;
+      return serverError
+        ? { status: 500, type: 'text/html', body: 'Server Error' }
+        : dcSeriesPage('Aquaman (2011-2016)', '2011-09-28')(req);
+    });
+    await volumeModel.create({
+      _id,
+      title: 'AQUAMAN CLASSIC',
+      titleKey: 'aquamanclassic',
+      slug: 'aquaman-classic',
+      searchText: 'aquaman classic',
+      availability: {
+        'dc-universe-infinite': dc('aaaaaaaa-0000-4000-8000-000000000003', 'unverified'),
+      },
+    });
+    const rerun = async () => {
+      await jobModel.deleteMany({});
+      await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    };
+    await rerun();
+    const failed = await volumeModel.findById(_id).lean();
+    expect(failed).not.toHaveProperty('startYearCheckedAt');
+    // An HTTP error is a fetch failure, not an extract one.
+    expect(
+      await checkModel.countDocuments({ service: 'dc-universe-infinite', step: 'extract' })
+    ).toBe(0);
+    expect(failed?.startYearRetryAfter?.getTime()).toBeGreaterThan(Date.now() + 6 * 24 * 3_600_000);
+    // Still waiting: a page that keeps failing doesn't take a slot (or a request) every run.
+    serverError = false;
+    await rerun();
+    expect(reads).toBe(1);
+    await volumeModel.updateOne(
+      { _id },
+      { $set: { startYearRetryAfter: new Date(Date.now() - 1000) } }
+    );
+    await rerun();
+    expect((await volumeModel.findById(_id).lean())?.startYear).toBe(2011);
+  });
+});
+
+describe('backfilling a year another volume already has', () => {
+  it('leaves the year unwritten, logs why, and does not retry every run', async () => {
+    const page = '/comics/series/aquaman/aaaaaaaa-0000-4000-8000-000000000003';
+    routes.set(
+      '/sitemap-comicseries-1.xml',
+      ok(`<urlset><url><loc>BASE${page}</loc></url></urlset>`, 'application/xml')
+    );
+    let reads = 0;
+    routes.set(page, req => {
+      reads += 1;
+      return dcSeriesPage('Aquaman (2011-2016)', '2011-09-28')(req);
+    });
+    const _id = new Types.ObjectId();
+    await volumeModel.create({
+      _id,
+      title: 'AQUAMAN',
+      titleKey: 'aquaman',
+      slug: 'aquaman-undated',
+      searchText: 'aquaman',
+      availability: {
+        'dc-universe-infinite': dc('aaaaaaaa-0000-4000-8000-000000000003', 'unverified'),
+      },
+    });
+    const rerun = async () => {
+      await jobModel.deleteMany({});
+      await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    };
+    await rerun(); // the seeded AQUAMAN (2011) already has this title and year
+    const volume = await volumeModel.findById(_id).lean();
+    expect(volume?.startYear).toBeUndefined();
+    expect(volume?.startYearCheckedAt).toBeInstanceOf(Date);
+    expect(
+      await checkModel.countDocuments({
+        service: 'dc-universe-infinite',
+        volumeId: _id,
+        message: /would duplicate/,
+      })
+    ).toBe(1);
+    await rerun();
+    expect(reads).toBe(1);
+  });
+});
+
+describe('backfilling when volumes share a link or a title', () => {
+  const pageRoute = () => {
+    const page = '/comics/series/aquaman/aaaaaaaa-0000-4000-8000-000000000003';
+    const hits = { n: 0 };
+    routes.set(
+      '/sitemap-comicseries-1.xml',
+      ok(`<urlset><url><loc>BASE${page}</loc></url></urlset>`, 'application/xml')
+    );
+    routes.set(page, req => {
+      hits.n += 1;
+      return dcSeriesPage('Aquaman (2011-2016)', '2011-09-28')(req);
+    });
+    return hits;
+  };
+  const linked = (title: string, publisher?: string) => ({
+    _id: new Types.ObjectId(),
+    title,
+    titleKey: title.toLowerCase().replace(/\W/g, ''),
+    slug: title.toLowerCase().replace(/\W/g, '-'),
+    searchText: title.toLowerCase(),
+    ...(publisher ? { publisher } : {}),
+    availability: {
+      'dc-universe-infinite': dc('aaaaaaaa-0000-4000-8000-000000000003', 'unverified'),
+    },
+  });
+
+  it("isn't blocked by another publisher's volume with the same title and year", async () => {
+    const hits = pageRoute();
+    // The seeded AQUAMAN (2011) belongs to Marvel in this story; the undated one is DC's.
+    await volumeModel.updateOne({ _id: ids.aquaman }, { $set: { publisher: 'Marvel' } });
+    const dcAquaman = { ...linked('AQUAMAN', 'DC'), slug: 'aquaman-dc' };
+    await volumeModel.create(dcAquaman);
+    await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    expect((await volumeModel.findById(dcAquaman._id).lean())?.startYear).toBe(2011);
+    expect(hits.n).toBe(1);
+  });
+
+  it('reads the page once when one ID links several undated volumes', async () => {
+    const hits = pageRoute();
+    const [a, b] = [linked('AQUAMAN ONE'), linked('AQUAMAN TWO')];
+    await volumeModel.create([a, b]);
+    await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    expect(hits.n).toBe(1);
+    expect((await volumeModel.findById(a._id).lean())?.startYear).toBe(2011);
+    expect((await volumeModel.findById(b._id).lean())?.startYear).toBe(2011);
   });
 });
 
