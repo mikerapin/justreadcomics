@@ -383,7 +383,10 @@ const runLookup = async (
   const stats = { checked: 0, found: 0, notFound: 0, inconclusive: 0, failed: 0 };
   const setLastChecked = (id: string, at: Date) =>
     volumeModel.updateOne({ _id: id }, { $set: { [`lastChecked.${service}`]: at } });
-  // An admin's request counts as attempted by this source whatever the outcome (a block included).
+  // An admin's request counts as attempted by this source whatever the outcome. A block counts too:
+  // a request can then clear without this source answering, but it checks the volume on its normal
+  // rotation, and retrying a volume that keeps getting blocked would pause (or spend the quota of)
+  // the source.
   const markAttempted = (id: string) =>
     requestedIds.has(id)
       ? volumeModel.updateOne({ _id: id }, { $set: { [`checkAttempted.${service}`]: new Date() } })
