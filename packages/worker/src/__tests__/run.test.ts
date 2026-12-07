@@ -18,7 +18,13 @@ import { runOnce } from '../run.js';
 import { appleBooks } from '../sources/adapters/apple-books.js';
 import { dcUniverseInfinite } from '../sources/adapters/dc-universe-infinite.js';
 import { googlePlayBooks } from '../sources/adapters/google-play-books.js';
-import type { CatalogEntry, CatalogSource, LookupSource } from '../sources/types.js';
+import {
+  BlockedError,
+  PageChangedError,
+  type CatalogEntry,
+  type CatalogSource,
+  type LookupSource,
+} from '../sources/types.js';
 
 // The whole run loop against a throwaway database and a local server playing each site.
 const fixture = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures', name), 'utf8');
@@ -625,5 +631,124 @@ describe.skipIf(!hasChrome)('browser path', { timeout: 60_000 }, () => {
       issuesAvailable: 7,
       terms: ['free'],
     });
+  });
+});
+describe('a blocked source', () => {
+  const twoDaysAgo = () => new Date(Date.now() - 48 * 3_600_000);
+  const blockedCatalog = (calls: { n: number }): CatalogSource => ({
+    kind: 'catalog',
+    service: 'viz',
+    intervalHours: 168,
+    respectRobots: false,
+    minDelayMs: 0,
+    // eslint-disable-next-line require-yield
+    async *list() {
+      calls.n += 1;
+      throw new BlockedError('HTTP 403 from https://site/x');
+    },
+  });
+  const blockedLookup = (calls: { n: number }, respectRobots = true): LookupSource => ({
+    kind: 'lookup',
+    service: 'hoopla',
+    intervalHours: 1,
+    respectRobots,
+    minDelayMs: 0,
+    perRun: 5,
+    async lookup() {
+      calls.n += 1;
+      throw new BlockedError('HTTP 403 from https://site/y');
+    },
+  });
+
+  it('a catalog source waits a full interval after a block, as a lookup source does', async () => {
+    const catalog = { n: 0 };
+    await runOnce({ sources: [blockedCatalog(catalog)] });
+    expect(catalog.n).toBe(1);
+    await jobModel.updateOne({ _id: 'viz' }, { $set: { lastRunAt: twoDaysAgo() } });
+    await runOnce({ sources: [blockedCatalog(catalog)] });
+    expect(catalog.n).toBe(1);
+  });
+
+  it('pauses after two blocked runs in a row, until pausedAt is cleared', async () => {
+    const lookup = { n: 0 };
+    const hourAgo = () => new Date(Date.now() - 2 * 3_600_000);
+    await runOnce({ sources: [blockedLookup(lookup)] });
+    expect(await jobModel.findById('hoopla').lean()).toMatchObject({ blockedRuns: 1 });
+    await jobModel.updateOne({ _id: 'hoopla' }, { $set: { lastRunAt: hourAgo() } });
+    await runOnce({ sources: [blockedLookup(lookup)] });
+    expect(await jobModel.findById('hoopla').lean()).toMatchObject({
+      blockedRuns: 2,
+      pausedAt: expect.any(Date),
+      pausedReason: expect.stringMatching(/403/),
+    });
+    expect(lookup.n).toBe(2);
+    // Paused: not called again, however long it has been.
+    await jobModel.updateOne({ _id: 'hoopla' }, { $set: { lastRunAt: new Date(0) } });
+    await runOnce({ sources: [blockedLookup(lookup)] });
+    expect(lookup.n).toBe(2);
+    // The documented command clears it.
+    await jobModel.updateOne(
+      { _id: 'hoopla' },
+      { $unset: { pausedAt: '', pausedReason: '', blockedRuns: '', lastError: '' } }
+    );
+    await runOnce({ sources: [blockedLookup(lookup)] });
+    expect(lookup.n).toBe(3);
+  });
+
+  it('never pauses an API source whose quota ran out, though it backs off a full interval', async () => {
+    const calls = { n: 0 };
+    const api = () => ({ ...blockedLookup(calls, false), intervalHours: 168 });
+    await runOnce({ sources: [api()] });
+    await jobModel.updateOne({ _id: 'hoopla' }, { $set: { lastRunAt: new Date(0) } });
+    await runOnce({ sources: [api()] });
+    const job = await jobModel.findById('hoopla').lean();
+    expect(job).toMatchObject({ blockedRuns: 2 });
+    expect(job?.pausedAt).toBeUndefined();
+    // Backed off for a full interval, not retried an hour later.
+    await jobModel.updateOne({ _id: 'hoopla' }, { $set: { lastRunAt: twoDaysAgo() } });
+    await runOnce({ sources: [api()] });
+    expect(calls.n).toBe(2);
+  });
+
+  it('keeps the block count through a run cut off before its first request', async () => {
+    const catalog = { n: 0 };
+    await jobModel.create({ _id: 'viz', intervalHours: 168, blockedRuns: 1, lastError: 'x' });
+    await runOnce({
+      sources: [{ ...blockedCatalog(catalog), listingMs: 60_000 }],
+      budgetMs: 30_000,
+    });
+    expect(catalog.n).toBe(0);
+    expect(await jobModel.findById('viz').lean()).toMatchObject({ blockedRuns: 1 });
+  });
+
+  it('clears the block count when a run is cut off after the site answered', async () => {
+    const listing: CatalogSource = {
+      kind: 'catalog',
+      service: 'viz',
+      intervalHours: 168,
+      respectRobots: false,
+      minDelayMs: 0,
+      knownTitlesOnly: true,
+      async *list() {
+        yield { nativeId: '1', url: 'https://viz.example/1', title: 'Nothing' };
+      },
+    };
+    await jobModel.create({ _id: 'viz', intervalHours: 168, blockedRuns: 1, lastError: 'x' });
+    await runOnce({ sources: [listing], budgetMs: -1 });
+    expect((await jobModel.findById('viz').lean())?.blockedRuns).toBeUndefined();
+  });
+
+  it('counts only blocked runs in a row: another failure starts the count over', async () => {
+    const calls = { n: 0 };
+    await runOnce({ sources: [blockedLookup(calls)] });
+    const broken: LookupSource = {
+      ...blockedLookup(calls),
+      async lookup() {
+        throw new PageChangedError('Search response has no hits');
+      },
+    };
+    await jobModel.updateOne({ _id: 'hoopla' }, { $set: { lastRunAt: new Date(0) } });
+    await runOnce({ sources: [broken] });
+    expect((await jobModel.findById('hoopla').lean())?.blockedRuns).toBeUndefined();
   });
 });

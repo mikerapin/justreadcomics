@@ -57,10 +57,14 @@ const HOUR = 3_600_000;
 const DUE_SLACK_MS = 10 * 60_000;
 // A listing this much smaller than the last good one is treated as broken, not as removals.
 const MAX_SHRINK = 0.1;
+// Blocked runs in a row after which a source stops running until someone clears `pausedAt`.
+const BLOCKED_RUNS_BEFORE_PAUSE = 2;
 // A volume whose lookup failed comes back this much sooner than a full rotation.
 const FAILED_RETRY_BACKDATE_MS = 3 * 24 * HOUR;
 
 class BudgetExhausted extends Error {}
+/** Stopped before the first request to the site, so the site hasn't answered this run. */
+class CutOffBeforeFetch extends BudgetExhausted {}
 class SourceUnhealthy extends Error {}
 
 /** Set by SIGTERM or SIGINT (a deploy updating the machine): loops stop at the next item. */
@@ -97,7 +101,7 @@ const runCatalog = async (
   const { service } = source;
   // A listing that can't finish before the deadline would run past the lease; try next hour.
   if (source.listingMs && deadline - Date.now() < source.listingMs)
-    throw new BudgetExhausted(`${service}: not enough of the run left for its listing`);
+    throw new CutOffBeforeFetch(`${service}: not enough of the run left for its listing`);
   const volumes = (
     await volumeModel
       .find(
@@ -273,7 +277,7 @@ const runLookup = async (
   for (const record of [...requested, ...rotation]) {
     if (shouldStop(deadline)) {
       // Never reached a single volume: that's not a successful run.
-      if (!stats.checked) throw new BudgetExhausted(`${service}: no time left in this run`);
+      if (!stats.checked) throw new CutOffBeforeFetch(`${service}: no time left in this run`);
       break;
     }
     const volume = toRef(record, service);
@@ -307,7 +311,9 @@ const runLookup = async (
       // Blocked means stop asking this run; never retry around it.
       if (type === 'blocked') {
         logWarn({ service, err }, 'source blocked; stopping it for this run');
-        throw new SourceUnhealthy(`blocked: ${(err as Error)?.message ?? err}`);
+        throw Object.assign(new SourceUnhealthy(`blocked: ${(err as Error)?.message ?? err}`), {
+          failureType: 'blocked',
+        });
       }
       // Come back to it sooner than a full rotation, but not at the head of every run.
       await setLastChecked(volume.id, new Date(Date.now() - FAILED_RETRY_BACKDATE_MS));
@@ -319,6 +325,9 @@ const runLookup = async (
   return stats;
 };
 
+/** Blocked runs in a row. */
+const blockedRunsOf = (job: JobRecord | null) => job?.blockedRuns ?? 0;
+
 /**
  * Due when its interval has passed since the last success. After a failure it retries from the
  * failed run: a full interval after a block, at most a day after anything else.
@@ -326,7 +335,7 @@ const runLookup = async (
 const isDue = (source: Source, job: JobRecord | null, now: number) => {
   const interval = source.intervalHours * HOUR;
   if (job?.lastError && job.lastRunAt) {
-    const wait = job.lastError.startsWith('blocked') ? interval : Math.min(interval, 24 * HOUR);
+    const wait = blockedRunsOf(job) ? interval : Math.min(interval, 24 * HOUR);
     return job.lastRunAt.getTime() + wait - DUE_SLACK_MS <= now;
   }
   return !job?.lastSuccessAt || job.lastSuccessAt.getTime() + interval - DUE_SLACK_MS <= now;
@@ -364,6 +373,15 @@ export const runOnce = async (
     for (const source of options.sources ?? allSources()) {
       if (stopRequested) break;
       const job = await jobModel.findById(source.service).lean<JobRecord>();
+      if (job?.pausedAt) {
+        logWarn(
+          { service: source.service, pausedAt: job.pausedAt },
+          'source paused after blocks; skipped'
+        );
+        continue;
+      }
+      // A pending request brings a lookup source forward, but never past a failure's backoff: a
+      // source that is blocked or failing waits its turn.
       const requested =
         source.kind === 'lookup' &&
         (await volumeModel.exists({ checkRequestedAt: { $lte: runStart } }));
@@ -374,6 +392,9 @@ export const runOnce = async (
         getBrowser,
       });
       let failed = false;
+      let blocked = false;
+      let cutOff = false;
+      let beforeFetch = false;
       let error = '';
       let stats: unknown;
       try {
@@ -389,6 +410,9 @@ export const runOnce = async (
         }
       } catch (err) {
         failed = true;
+        blocked = failureTypeOf(err) === 'blocked';
+        cutOff = err instanceof BudgetExhausted;
+        beforeFetch = err instanceof CutOffBeforeFetch;
         error = String((err as Error)?.message || (err as Error)?.name || err);
         logError({ service: source.service, err }, 'source run failed');
         if (err instanceof BudgetExhausted) {
@@ -424,11 +448,24 @@ export const runOnce = async (
         lastRunAt: runStart,
         intervalHours: source.intervalHours,
       };
-      if (failed) set.lastError = error;
-      else Object.assign(set, { lastSuccessAt: runStart, stats });
+      const unset: Record<string, ''> = {};
+      if (failed) {
+        set.lastError = error;
+        if (blocked) {
+          const runs = blockedRunsOf(job) + 1;
+          set.blockedRuns = runs;
+          // An official API (no robots.txt to honor) answers 403 or 429 when its quota runs out, and
+          // the quota resets by itself: it backs off for a full interval but is never paused.
+          if (runs >= BLOCKED_RUNS_BEFORE_PAUSE && source.respectRobots)
+            Object.assign(set, { pausedAt: runStart, pausedReason: error });
+        } else if (!beforeFetch) unset.blockedRuns = ''; // the site answered
+      } else {
+        Object.assign(set, { lastSuccessAt: runStart, stats });
+        Object.assign(unset, { lastError: '', blockedRuns: '' });
+      }
       await jobModel.updateOne(
         { _id: source.service },
-        failed ? { $set: set } : { $set: set, $unset: { lastError: '' } },
+        Object.keys(unset).length ? { $set: set, $unset: unset } : { $set: set },
         { upsert: true }
       );
       logInfo(

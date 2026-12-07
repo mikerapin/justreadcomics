@@ -53,6 +53,13 @@ source that's due, writes one `checks` row per attempt, and exits within 55 minu
   `fly machine start <id> -a jrc-worker` (`fly machine list -a jrc-worker` shows the ID).
 - `https://api.justreadcomics.com/health/jobs` returns 503 when a source hasn't succeeded in two of
   its intervals plus an hour, with each source's last error.
+- A site that blocks a source two runs in a row pauses it: the job gets `pausedAt` and
+  `pausedReason`, the worker skips it, and `/health/jobs` keeps reporting it as failing. An API
+  source (Apple Books, Google Play Books) backs off for its full interval after a block, such as a
+  spent daily quota, but is never paused. Check
+  `robots.txt` and the site's terms first, then un-pause in the `jobs` collection of the
+  `DATABASE_NAME` database (`jrc`):
+  `db.jobs.updateOne({ _id: '<source>' }, { $unset: { pausedAt: '', pausedReason: '', blockedRuns: '', lastError: '' } })`.
 - Every request identifies itself as `JustReadComicsBot` with a link to the site, honors
   robots.txt Crawl-delay, and paces itself per host. A source can opt out of robots.txt Disallow
   rules with `respectRobots: false` (the API sources do). Blocks are recorded, never worked

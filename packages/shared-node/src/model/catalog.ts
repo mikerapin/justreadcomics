@@ -76,6 +76,10 @@ export interface JobRecord {
   lastRunAt?: Date;
   lastSuccessAt?: Date;
   lastError?: string;
+  /** Consecutive runs a site blocked us on. At 2 the source is paused: `pausedAt` set, skipped until cleared by hand. */
+  blockedRuns?: number;
+  pausedAt?: Date;
+  pausedReason?: string;
   stats?: Record<string, unknown>;
 }
 
@@ -202,6 +206,9 @@ const jobSchema: Schema<any> = new Schema<any>(
     lastRunAt: Date,
     lastSuccessAt: Date,
     lastError: String,
+    blockedRuns: Number,
+    pausedAt: Date,
+    pausedReason: String,
     stats: Schema.Types.Mixed
   },
   { collection: 'jobs', strict: 'throw' }
