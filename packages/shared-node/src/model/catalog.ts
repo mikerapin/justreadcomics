@@ -26,6 +26,8 @@ export interface VolumeRecord {
   /** When each lookup source last checked this volume, found or not; drives the rotation. */
   lastChecked?: Partial<Record<ServiceSlug, Date>>;
   checkRequestedAt?: Date;
+  /** When each lookup source last tried this volume for an admin's check request, whatever came of it. */
+  checkAttempted?: Partial<Record<ServiceSlug, Date>>;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -78,6 +80,8 @@ export interface JobRecord {
   lastError?: string;
   /** Consecutive runs a site blocked us on. At 2 the source is paused: `pausedAt` set, skipped until cleared by hand. */
   blockedRuns?: number;
+  /** The last run was cut short by the time budget or a shutdown, not by a failure. */
+  cutOff?: boolean;
   pausedAt?: Date;
   pausedReason?: string;
   stats?: Record<string, unknown>;
@@ -128,6 +132,10 @@ const volumeSchema: Schema<any> = new Schema<any>(
       default: () => ({})
     },
     lastChecked: {
+      type: new Schema(Object.fromEntries(SERVICE_SLUGS.map((slug) => [slug, Date])), { _id: false, strict: 'throw' }),
+      default: undefined
+    },
+    checkAttempted: {
       type: new Schema(Object.fromEntries(SERVICE_SLUGS.map((slug) => [slug, Date])), { _id: false, strict: 'throw' }),
       default: undefined
     },
@@ -207,6 +215,7 @@ const jobSchema: Schema<any> = new Schema<any>(
     lastSuccessAt: Date,
     lastError: String,
     blockedRuns: Number,
+    cutOff: Boolean,
     pausedAt: Date,
     pausedReason: String,
     stats: Schema.Types.Mixed

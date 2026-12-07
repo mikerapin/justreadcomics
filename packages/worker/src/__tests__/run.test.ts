@@ -516,8 +516,8 @@ describe('lookup run (Apple Books)', () => {
     expect(await volumeModel.countDocuments({ 'lastChecked.apple-books': { $exists: true } })).toBe(
       0
     );
-    // The admin's request is still waiting for a run that can answer it.
-    expect((await volumeModel.findById(ids.saga).lean())?.checkRequestedAt).toBeInstanceOf(Date);
+    // The block counts as this source's attempt at the admin's request.
+    expect((await volumeModel.findById(ids.saga).lean())?.checkRequestedAt).toBeUndefined();
   });
 });
 
@@ -633,6 +633,141 @@ describe.skipIf(!hasChrome)('browser path', { timeout: 60_000 }, () => {
     });
   });
 });
+
+describe('an admin check request', () => {
+  const lookupSource = (service: 'apple-books' | 'hoopla', lookup: LookupSource['lookup']) =>
+    ({
+      kind: 'lookup',
+      service,
+      intervalHours: 1,
+      respectRobots: false,
+      minDelayMs: 0,
+      perRun: 1,
+      lookup,
+    }) satisfies LookupSource;
+  const justSucceeded = () =>
+    jobModel.updateMany(
+      {},
+      { $set: { lastSuccessAt: new Date(), lastRunAt: new Date() }, $unset: { lastError: '' } }
+    );
+
+  it('clears after each lookup source tries it once, even when one source fails on it', async () => {
+    await volumeModel.updateOne(
+      { _id: ids.saga },
+      { $set: { checkRequestedAt: new Date(Date.now() - 1000) } }
+    );
+    const calls = { good: 0, bad: 0 };
+    const good = lookupSource('apple-books', async (_ctx, volume) => {
+      if (volume.id === String(ids.saga)) calls.good += 1;
+      return { outcome: 'not_found' };
+    });
+    const bad = lookupSource('hoopla', async (_ctx, volume) => {
+      if (volume.id === String(ids.saga)) calls.bad += 1;
+      throw new PageChangedError('Search response has no hits');
+    });
+    for (let run = 0; run < 3; run += 1) {
+      await justSucceeded();
+      await runOnce({ sources: [good, bad] });
+    }
+    expect(calls).toEqual({ good: 1, bad: 1 });
+    expect((await volumeModel.findById(ids.saga).lean())?.checkRequestedAt).toBeUndefined();
+  });
+
+  it('clears without a paused source, which never runs', async () => {
+    await volumeModel.updateOne(
+      { _id: ids.saga },
+      { $set: { checkRequestedAt: new Date(Date.now() - 1000) } }
+    );
+    await jobModel.create({
+      _id: 'hoopla',
+      intervalHours: 1,
+      pausedAt: new Date(),
+      lastError: 'blocked: HTTP 403 from https://site/y',
+    });
+    const good = lookupSource('apple-books', async () => ({ outcome: 'not_found' }));
+    const paused = lookupSource('hoopla', async () => ({ outcome: 'not_found' }));
+    await runOnce({ sources: [good, paused] });
+    expect((await volumeModel.findById(ids.saga).lean())?.checkRequestedAt).toBeUndefined();
+  });
+
+  it('retries a failed requested volume in 3 days, not at the back of the rotation', async () => {
+    await volumeModel.updateOne(
+      { _id: ids.saga },
+      { $set: { checkRequestedAt: new Date(Date.now() - 1000) } }
+    );
+    const bad = lookupSource('apple-books', async (_ctx, volume) => {
+      if (volume.id === String(ids.saga)) throw new PageChangedError('Search response has no hits');
+      return { outcome: 'not_found' };
+    });
+    await runOnce({ sources: [bad] });
+    const volume = await volumeModel.findById(ids.saga).lean();
+    expect(volume?.checkRequestedAt).toBeUndefined();
+    expect(
+      Date.now() - (volume?.lastChecked?.['apple-books']?.getTime() ?? Date.now())
+    ).toBeGreaterThan(24 * 3_600_000);
+  });
+
+  it("isn't held off by a run that was only cut short", async () => {
+    await volumeModel.updateOne(
+      { _id: ids.saga },
+      { $set: { checkRequestedAt: new Date(Date.now() - 1000) } }
+    );
+    let asked = 0;
+    const source = lookupSource('apple-books', async (_ctx, volume) => {
+      if (volume.id === String(ids.saga)) asked += 1;
+      return { outcome: 'not_found' };
+    });
+    await runOnce({ sources: [source], budgetMs: -1 });
+    expect(await jobModel.findById('apple-books').lean()).toMatchObject({ cutOff: true });
+    expect(asked).toBe(0);
+    await runOnce({ sources: [source] });
+    expect(asked).toBe(1);
+  });
+
+  it("isn't brought forward past a block's backoff by a later cut-off run", async () => {
+    await volumeModel.updateOne(
+      { _id: ids.saga },
+      { $set: { checkRequestedAt: new Date(Date.now() - 1000) } }
+    );
+    let calls = 0;
+    const source = lookupSource('apple-books', async () => {
+      calls += 1;
+      return { outcome: 'not_found' };
+    });
+    // Blocked once, then cut short: the cut-off run left the block count in place.
+    await jobModel.create({
+      _id: 'apple-books',
+      intervalHours: 1,
+      lastRunAt: new Date(),
+      lastError: 'apple-books: no time left in this run',
+      cutOff: true,
+      blockedRuns: 1,
+    });
+    await runOnce({ sources: [source] });
+    expect(calls).toBe(0);
+  });
+
+  it("doesn't bring a failed source forward past its backoff", async () => {
+    await volumeModel.updateOne(
+      { _id: ids.saga },
+      { $set: { checkRequestedAt: new Date(Date.now() - 1000) } }
+    );
+    let calls = 0;
+    const source = lookupSource('apple-books', async () => {
+      calls += 1;
+      return { outcome: 'not_found' };
+    });
+    await jobModel.create({
+      _id: 'apple-books',
+      intervalHours: 1,
+      lastRunAt: new Date(),
+      lastError: 'blocked: HTTP 403 from https://site/y',
+    });
+    await runOnce({ sources: [source] });
+    expect(calls).toBe(0);
+  });
+});
+
 describe('a blocked source', () => {
   const twoDaysAgo = () => new Date(Date.now() - 48 * 3_600_000);
   const blockedCatalog = (calls: { n: number }): CatalogSource => ({

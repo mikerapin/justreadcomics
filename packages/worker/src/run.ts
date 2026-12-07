@@ -246,8 +246,7 @@ const runLookup = async (
   ctx: ReturnType<typeof createContext>,
   run: RunState,
   deadline: number,
-  runStart: Date,
-  handledRequests: Set<string>
+  runStart: Date
 ) => {
   const { service } = source;
   const projection = {
@@ -261,7 +260,7 @@ const runLookup = async (
   };
   // Volumes an admin asked to check first, then the ones this service checked longest ago.
   const requested = await volumeModel
-    .find({ checkRequestedAt: { $lte: runStart } }, projection)
+    .find(requestedFor(service, runStart), projection)
     .limit(REQUESTED_PER_RUN)
     .lean<VolumeRecord[]>();
   const requestedIds = new Set(requested.map(v => String(v._id)));
@@ -273,6 +272,11 @@ const runLookup = async (
   const stats = { checked: 0, found: 0, notFound: 0, inconclusive: 0, failed: 0 };
   const setLastChecked = (id: string, at: Date) =>
     volumeModel.updateOne({ _id: id }, { $set: { [`lastChecked.${service}`]: at } });
+  // An admin's request counts as attempted by this source whatever the outcome (a block included).
+  const markAttempted = (id: string) =>
+    requestedIds.has(id)
+      ? volumeModel.updateOne({ _id: id }, { $set: { [`checkAttempted.${service}`]: new Date() } })
+      : undefined;
 
   for (const record of [...requested, ...rotation]) {
     if (shouldStop(deadline)) {
@@ -297,9 +301,10 @@ const runLookup = async (
         stats.found += 1;
       }
       await setLastChecked(volume.id, new Date());
-      if (requestedIds.has(volume.id)) handledRequests.add(volume.id);
+      await markAttempted(volume.id);
     } catch (err) {
       stats.failed += 1;
+      await markAttempted(volume.id);
       const type = await recordFailure(run, {
         service,
         step: stepOf(err),
@@ -324,6 +329,14 @@ const runLookup = async (
     throw new SourceUnhealthy(`all ${stats.checked} checks failed`);
   return stats;
 };
+
+/** Volumes an admin asked to check that this service hasn't attempted since the request. */
+const requestedFor = (service: string, runStart: Date) => ({
+  checkRequestedAt: { $lte: runStart },
+  $expr: {
+    $lt: [{ $ifNull: [`$checkAttempted.${service}`, new Date(0)] }, '$checkRequestedAt'],
+  },
+});
 
 /** Blocked runs in a row. */
 const blockedRunsOf = (job: JobRecord | null) => job?.blockedRuns ?? 0;
@@ -366,8 +379,6 @@ export const runOnce = async (
     return (browser ??= launch());
   };
   const results: Record<string, unknown> = {};
-  // Admin "check now" requests count as answered only when every lookup source that ran handled them.
-  let answered: Set<string> | undefined;
 
   try {
     for (const source of options.sources ?? allSources()) {
@@ -384,7 +395,8 @@ export const runOnce = async (
       // source that is blocked or failing waits its turn.
       const requested =
         source.kind === 'lookup' &&
-        (await volumeModel.exists({ checkRequestedAt: { $lte: runStart } }));
+        (!job?.lastError || (job.cutOff && !blockedRunsOf(job))) &&
+        (await volumeModel.exists(requestedFor(source.service, runStart)));
       if (!requested && !isDue(source, job, runStart.getTime())) continue;
       const ctx = createContext({
         respectRobots: source.respectRobots,
@@ -401,12 +413,7 @@ export const runOnce = async (
         if (source.kind === 'catalog') {
           stats = await runCatalog(source, ctx, run, deadline, job);
         } else {
-          const handled = new Set<string>();
-          try {
-            stats = await runLookup(source, ctx, run, deadline, runStart, handled);
-          } finally {
-            answered = answered ? new Set([...answered].filter(id => handled.has(id))) : handled;
-          }
+          stats = await runLookup(source, ctx, run, deadline, runStart);
         }
       } catch (err) {
         failed = true;
@@ -449,6 +456,9 @@ export const runOnce = async (
         intervalHours: source.intervalHours,
       };
       const unset: Record<string, ''> = {};
+      // Remembered so a run that was only cut short doesn't hold off admin requests like a failure.
+      if (failed && cutOff) set.cutOff = true;
+      else unset.cutOff = '';
       if (failed) {
         set.lastError = error;
         if (blocked) {
@@ -473,9 +483,24 @@ export const runOnce = async (
         'source run finished'
       );
     }
-    if (answered?.size) {
+    // A request is done once every lookup source has attempted it since it was made.
+    // A paused source never runs, so it can't hold a request open.
+    const paused = new Set(
+      (await jobModel.find({ pausedAt: { $exists: true } }, { _id: 1 }).lean()).map(j => j._id)
+    );
+    const lookups = (options.sources ?? allSources()).filter(
+      s => s.kind === 'lookup' && !paused.has(s.service)
+    );
+    if (lookups.length) {
       await volumeModel.updateMany(
-        { _id: { $in: [...answered] }, checkRequestedAt: { $lte: runStart } },
+        {
+          checkRequestedAt: { $lte: runStart },
+          $expr: {
+            $and: lookups.map(s => ({
+              $gte: [`$checkAttempted.${s.service}`, '$checkRequestedAt'],
+            })),
+          },
+        },
         { $unset: { checkRequestedAt: '' } }
       );
     }
