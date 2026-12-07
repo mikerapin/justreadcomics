@@ -60,6 +60,9 @@ source that's due, writes one `checks` row per attempt, and exits within 55 minu
   `robots.txt` and the site's terms first, then un-pause in the `jobs` collection of the
   `DATABASE_NAME` database (`jrc`):
   `db.jobs.updateOne({ _id: '<source>' }, { $unset: { pausedAt: '', pausedReason: '', blockedRuns: '', lastError: '' } })`.
+- A catalog listing more than 10% smaller than the last good one fails the run. After three runs
+  in a row at about the new size, the worker accepts it and starts retiring what the listing
+  leaves out. To accept sooner, set `stats.listed` on that job to the new size.
 - Every request identifies itself as `JustReadComicsBot` with a link to the site, honors
   robots.txt Crawl-delay, and paces itself per host. A source can opt out of robots.txt Disallow
   rules with `respectRobots: false` (the API sources do). Blocks are recorded, never worked

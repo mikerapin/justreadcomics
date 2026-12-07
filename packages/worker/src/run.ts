@@ -57,15 +57,22 @@ const HOUR = 3_600_000;
 const DUE_SLACK_MS = 10 * 60_000;
 // A listing this much smaller than the last good one is treated as broken, not as removals.
 const MAX_SHRINK = 0.1;
+// Runs in a row that must agree on a smaller listing before it becomes the baseline. The source
+// reruns daily after a failure, so 3 leaves two days of failing /health/jobs for someone to look
+// before the smaller listing starts retiring entries; a one-off bad page rarely repeats 3 times.
+const SHRINK_RUNS_TO_ACCEPT = 3;
 // Blocked runs in a row after which a source stops running until someone clears `pausedAt`.
 const BLOCKED_RUNS_BEFORE_PAUSE = 2;
 // A volume whose lookup failed comes back this much sooner than a full rotation.
 const FAILED_RETRY_BACKDATE_MS = 3 * 24 * HOUR;
 
 class BudgetExhausted extends Error {}
+/** Cut off after the listing passed the size guard, while recording misses. */
+class CutOffAfterGuard extends BudgetExhausted {}
 /** Stopped before the first request to the site, so the site hasn't answered this run. */
 class CutOffBeforeFetch extends BudgetExhausted {}
 class SourceUnhealthy extends Error {}
+class ListingShrank extends PageChangedError {}
 
 /** Set by SIGTERM or SIGINT (a deploy updating the machine): loops stop at the next item. */
 let stopRequested = false;
@@ -222,15 +229,33 @@ const runCatalog = async (
   const previous = Number((job?.stats as { listed?: number } | undefined)?.listed ?? 0);
   if (!stats.listed) throw new PageChangedError('The listing returned no series');
   if (previous && stats.listed < previous * (1 - MAX_SHRINK)) {
-    throw new PageChangedError(
-      `Listing shrank from ${previous} to ${stats.listed} series; not treating the difference as removals`
+    // The baseline moves only after this many runs in a row agree on the new size.
+    const agrees =
+      job?.shrinkSize && Math.abs(stats.listed - job.shrinkSize) <= job.shrinkSize * MAX_SHRINK;
+    const runs = agrees ? (job?.shrinkRuns ?? 0) + 1 : 1;
+    if (runs < SHRINK_RUNS_TO_ACCEPT) {
+      await jobModel.updateOne(
+        { _id: service },
+        // `shrinkSize` stays the streak's first size, so a slow slide can't chain its way through.
+        { $set: { shrinkSize: agrees ? job?.shrinkSize : stats.listed, shrinkRuns: runs } },
+        { upsert: true }
+      );
+      throw new ListingShrank(
+        `Listing shrank from ${previous} to ${stats.listed} series (run ${runs} of ${SHRINK_RUNS_TO_ACCEPT} at this size); not treating the difference as removals yet`
+      );
+    }
+    // Accepted: the new size is the baseline now, so a cut-off in the miss loop has nothing to undo.
+    await jobModel.updateOne(
+      { _id: service },
+      { $set: { 'stats.listed': stats.listed }, $unset: { shrinkSize: '', shrinkRuns: '' } },
+      { upsert: true }
     );
   }
   // A miss counts once per half interval, so a re-run soon after a cut-off run can't double it.
   const recentMs = (source.intervalHours * HOUR) / 2;
   for (const volume of volumes) {
     if (shouldStop(deadline))
-      throw new BudgetExhausted(`${service}: stopped while recording misses`);
+      throw new CutOffAfterGuard(`${service}: stopped while recording misses`);
     const current = volume.current;
     if (!current || current.status === 'removed' || seen.has(volume.id)) continue;
     if (current.lastCheckedAt && Date.now() - current.lastCheckedAt.getTime() < recentMs) continue;
@@ -406,7 +431,9 @@ export const runOnce = async (
       let failed = false;
       let blocked = false;
       let cutOff = false;
+      let cutOffBeforeGuard = false;
       let beforeFetch = false;
+      let shrank = false;
       let error = '';
       let stats: unknown;
       try {
@@ -419,7 +446,9 @@ export const runOnce = async (
         failed = true;
         blocked = failureTypeOf(err) === 'blocked';
         cutOff = err instanceof BudgetExhausted;
+        cutOffBeforeGuard = cutOff && !(err instanceof CutOffAfterGuard);
         beforeFetch = err instanceof CutOffBeforeFetch;
+        shrank = err instanceof ListingShrank;
         error = String((err as Error)?.message || (err as Error)?.name || err);
         logError({ service: source.service, err }, 'source run failed');
         if (err instanceof BudgetExhausted) {
@@ -461,6 +490,8 @@ export const runOnce = async (
       else unset.cutOff = '';
       if (failed) {
         set.lastError = error;
+        // The streak is runs in a row at the smaller size: any other failure breaks it, except a run cut short before it reached the size guard.
+        if (!shrank && !cutOffBeforeGuard) Object.assign(unset, { shrinkSize: '', shrinkRuns: '' });
         if (blocked) {
           const runs = blockedRunsOf(job) + 1;
           set.blockedRuns = runs;
@@ -471,7 +502,7 @@ export const runOnce = async (
         } else if (!beforeFetch) unset.blockedRuns = ''; // the site answered
       } else {
         Object.assign(set, { lastSuccessAt: runStart, stats });
-        Object.assign(unset, { lastError: '', blockedRuns: '' });
+        Object.assign(unset, { lastError: '', shrinkSize: '', shrinkRuns: '', blockedRuns: '' });
       }
       await jobModel.updateOne(
         { _id: source.service },

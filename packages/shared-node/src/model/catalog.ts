@@ -78,6 +78,9 @@ export interface JobRecord {
   lastRunAt?: Date;
   lastSuccessAt?: Date;
   lastError?: string;
+  /** A listing that shrank past the guard: its size, and how many runs in a row have seen about that size. */
+  shrinkSize?: number;
+  shrinkRuns?: number;
   /** Consecutive runs a site blocked us on. At 2 the source is paused: `pausedAt` set, skipped until cleared by hand. */
   blockedRuns?: number;
   /** The last run was cut short by the time budget or a shutdown, not by a failure. */
@@ -214,6 +217,8 @@ const jobSchema: Schema<any> = new Schema<any>(
     lastRunAt: Date,
     lastSuccessAt: Date,
     lastError: String,
+    shrinkSize: Number,
+    shrinkRuns: Number,
     blockedRuns: Number,
     cutOff: Boolean,
     pausedAt: Date,

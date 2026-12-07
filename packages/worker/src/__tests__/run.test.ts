@@ -300,6 +300,162 @@ describe('catalog safety', () => {
     expect(await entry(ids.lead)).toMatchObject({ status: 'unverified' });
   });
 
+  it('accepts a smaller listing as the new baseline after three runs in a row agree on it', async () => {
+    await jobModel.create({
+      _id: 'dc-universe-infinite',
+      intervalHours: 168,
+      stats: { listed: 100 },
+    });
+    const outcomes: unknown[] = [];
+    for (let run = 1; run <= 3; run += 1) {
+      await jobModel.updateOne(
+        { _id: 'dc-universe-infinite' },
+        { $set: { lastRunAt: new Date(0) } }
+      );
+      outcomes.push(
+        (await runOnce({ sources: [fast(dcUniverseInfinite(base))] }))['dc-universe-infinite']
+      );
+      if (run < 3) expect(await entry(ids.lead)).toMatchObject({ status: 'unverified' });
+    }
+    expect(outcomes[0]).toMatchObject({ error: expect.stringMatching(/shrank.*run 1 of 3/) });
+    expect(outcomes[1]).toMatchObject({ error: expect.stringMatching(/shrank.*run 2 of 3/) });
+    expect(outcomes[2]).toMatchObject({ listed: 4 });
+    const job = await jobModel.findById('dc-universe-infinite').lean();
+    expect(job).toMatchObject({ stats: { listed: 4 } });
+    expect(job?.lastError).toBeUndefined();
+    expect(job?.shrinkRuns).toBeUndefined();
+    // The smaller listing now retires what it leaves out.
+    expect(await entry(ids.lead)).toMatchObject({ status: 'removed' });
+  });
+
+  it('starts the shrink count over after a failure that is not the shrink guard', async () => {
+    await jobModel.create({ _id: 'globalcomix', intervalHours: 168, stats: { listed: 1000 } });
+    const listOf = (size: number, fail = false): CatalogSource => ({
+      kind: 'catalog',
+      service: 'globalcomix',
+      intervalHours: 168,
+      respectRobots: false,
+      minDelayMs: 0,
+      knownTitlesOnly: true,
+      async *list() {
+        if (fail) throw new PageChangedError('The page changed');
+        for (let n = 0; n < size; n += 1)
+          yield { nativeId: String(n), url: `https://gc.example/c/${n}`, title: `Nothing ${n}` };
+      },
+    });
+    const due = () =>
+      jobModel.updateOne({ _id: 'globalcomix' }, { $set: { lastRunAt: new Date(0) } });
+    await runOnce({ sources: [listOf(800)] });
+    expect(await jobModel.findById('globalcomix').lean()).toMatchObject({ shrinkRuns: 1 });
+    await due();
+    await runOnce({ sources: [listOf(800, true)] });
+    expect((await jobModel.findById('globalcomix').lean())?.shrinkRuns).toBeUndefined();
+  });
+
+  it('keeps the shrink count through a run the time budget cut short', async () => {
+    await jobModel.create({ _id: 'globalcomix', intervalHours: 168, stats: { listed: 1000 } });
+    const listOf = (size: number): CatalogSource => ({
+      kind: 'catalog',
+      service: 'globalcomix',
+      intervalHours: 168,
+      respectRobots: false,
+      minDelayMs: 0,
+      knownTitlesOnly: true,
+      async *list() {
+        for (let n = 0; n < size; n += 1)
+          yield { nativeId: String(n), url: `https://gc.example/c/${n}`, title: `Nothing ${n}` };
+      },
+    });
+    await runOnce({ sources: [listOf(800)] });
+    await jobModel.updateOne({ _id: 'globalcomix' }, { $set: { lastRunAt: new Date(0) } });
+    await runOnce({ sources: [listOf(800)], budgetMs: -1 });
+    expect(await jobModel.findById('globalcomix').lean()).toMatchObject({
+      shrinkSize: 800,
+      shrinkRuns: 1,
+    });
+  });
+
+  it('starts the shrink count over when a run is cut off after passing the size guard', async () => {
+    await jobModel.create({ _id: 'globalcomix', intervalHours: 168, stats: { listed: 1000 } });
+    const listOf = (size: number, lingerMs = 0): CatalogSource => ({
+      kind: 'catalog',
+      service: 'globalcomix',
+      intervalHours: 168,
+      respectRobots: false,
+      minDelayMs: 0,
+      knownTitlesOnly: true,
+      async *list() {
+        for (let n = 0; n < size; n += 1)
+          yield { nativeId: String(n), url: `https://gc.example/c/${n}`, title: `Nothing ${n}` };
+        // Past the run's deadline by the time the miss loop starts.
+        if (lingerMs) await new Promise(resolve => setTimeout(resolve, lingerMs));
+      },
+    });
+    await runOnce({ sources: [listOf(800)] });
+    expect(await jobModel.findById('globalcomix').lean()).toMatchObject({ shrinkRuns: 1 });
+    await jobModel.updateOne({ _id: 'globalcomix' }, { $set: { lastRunAt: new Date(0) } });
+    // A full-size listing passes the guard; the budget runs out in the miss loop.
+    const results = await runOnce({ sources: [listOf(950, 150)], budgetMs: 100 });
+    expect(results.globalcomix).toMatchObject({ error: expect.stringMatching(/recording misses/) });
+    expect((await jobModel.findById('globalcomix').lean())?.shrinkRuns).toBeUndefined();
+  });
+
+  it('writes the new baseline when a shrink is accepted, even if the run is then cut off', async () => {
+    await jobModel.create({ _id: 'globalcomix', intervalHours: 168, stats: { listed: 1000 } });
+    const listOf = (size: number, lingerMs = 0): CatalogSource => ({
+      kind: 'catalog',
+      service: 'globalcomix',
+      intervalHours: 168,
+      respectRobots: false,
+      minDelayMs: 0,
+      knownTitlesOnly: true,
+      async *list() {
+        for (let n = 0; n < size; n += 1)
+          yield { nativeId: String(n), url: `https://gc.example/c/${n}`, title: `Nothing ${n}` };
+        if (lingerMs) await new Promise(resolve => setTimeout(resolve, lingerMs));
+      },
+    });
+    for (const [run, linger, budget] of [
+      [1, 0, undefined],
+      [2, 0, undefined],
+      [3, 150, 100],
+    ] as const) {
+      await jobModel.updateOne({ _id: 'globalcomix' }, { $set: { lastRunAt: new Date(0) } });
+      const results = await runOnce({ sources: [listOf(800, linger)], budgetMs: budget });
+      if (run === 3)
+        expect(results.globalcomix).toMatchObject({
+          error: expect.stringMatching(/recording misses/),
+        });
+    }
+    expect(await jobModel.findById('globalcomix').lean()).toMatchObject({ stats: { listed: 800 } });
+    await jobModel.updateOne({ _id: 'globalcomix' }, { $set: { lastRunAt: new Date(0) } });
+    expect((await runOnce({ sources: [listOf(800)] })).globalcomix).toMatchObject({ listed: 800 });
+  });
+
+  it("doesn't chain small shrinks into a large one", async () => {
+    await jobModel.create({ _id: 'globalcomix', intervalHours: 168, stats: { listed: 1000 } });
+    const listOf = (size: number): CatalogSource => ({
+      kind: 'catalog',
+      service: 'globalcomix',
+      intervalHours: 168,
+      respectRobots: false,
+      minDelayMs: 0,
+      knownTitlesOnly: true,
+      async *list() {
+        for (let n = 0; n < size; n += 1)
+          yield { nativeId: String(n), url: `https://gc.example/c/${n}`, title: `Nothing ${n}` };
+      },
+    });
+    // Each size is within 10% of the one before, but 730 is far below where the slide began.
+    const results = [];
+    for (const size of [880, 800, 730]) {
+      await jobModel.updateOne({ _id: 'globalcomix' }, { $set: { lastRunAt: new Date(0) } });
+      results.push((await runOnce({ sources: [listOf(size)] })).globalcomix);
+    }
+    expect(results[1]).toMatchObject({ error: expect.stringMatching(/run 2 of 3/) });
+    expect(results[2]).toMatchObject({ error: expect.stringMatching(/run 1 of 3/) });
+  });
+
   it('leaves a skipped row when the time budget cuts a run off, and changes nothing', async () => {
     const results = await runOnce({ sources: [fast(dcUniverseInfinite(base))], budgetMs: 0 });
     expect(results['dc-universe-infinite']).toMatchObject({
