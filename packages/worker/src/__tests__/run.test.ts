@@ -666,6 +666,46 @@ describe('a failed series-page read during the year backfill', () => {
   });
 });
 
+describe('an unparsed series page during the year backfill', () => {
+  it.each([
+    ['404', () => ({ status: 404, type: 'text/html', body: 'Not Found' })],
+    [
+      'a redirect off the series',
+      () => ({ status: 302, type: 'text/html', body: '', headers: { location: '/comics' } }),
+    ],
+  ])('%s leaves the volume unchecked with a retry-after date', async (_label, answer) => {
+    const page = '/comics/series/aquaman/aaaaaaaa-0000-4000-8000-000000000003';
+    routes.set(
+      '/sitemap-comicseries-1.xml',
+      ok(`<urlset><url><loc>BASE${page}</loc></url></urlset>`, 'application/xml')
+    );
+    routes.set(page, answer);
+    routes.set('/comics', ok('<html><head><title>Comics</title></head></html>'));
+    const _id = new Types.ObjectId();
+    await volumeModel.create({
+      _id,
+      title: 'AQUAMAN CLASSIC',
+      titleKey: 'aquamanclassic',
+      slug: 'aquaman-classic',
+      searchText: 'aquaman classic',
+      availability: {
+        'dc-universe-infinite': dc('aaaaaaaa-0000-4000-8000-000000000003', 'unverified'),
+      },
+    });
+    await runOnce({ sources: [fast(dcUniverseInfinite(base))] });
+    const volume = await volumeModel.findById(_id).lean();
+    expect(volume).not.toHaveProperty('startYearCheckedAt');
+    expect(volume?.startYearRetryAfter).toBeInstanceOf(Date);
+    // A page that is gone for good shows in the failure log, not only as an undated volume.
+    expect(
+      await checkModel.countDocuments({
+        service: 'dc-universe-infinite',
+        message: /gone or moved/,
+      })
+    ).toBe(1);
+  });
+});
+
 describe('backfilling a year another volume already has', () => {
   it('leaves the year unwritten, logs why, and does not retry every run', async () => {
     const page = '/comics/series/aquaman/aaaaaaaa-0000-4000-8000-000000000003';

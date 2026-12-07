@@ -151,7 +151,23 @@ const runCatalog = async (
   let backfills = 0;
   const describeYear = async (entry: CatalogEntry) => {
     try {
-      return { year: (await source.describe?.(entry, ctx))?.startYear, failed: false };
+      const page = await source.describe?.(entry, ctx);
+      if (!page) {
+        // Nothing back (a 404, a 410, a redirect off the series) isn't a page that was read: retry
+        // later, and log it so a page that's gone for good doesn't only show as an undated volume.
+        await recordFailure(run, {
+          service,
+          step: 'fetch',
+          err: new Error(
+            'The series page is gone or moved (404, 410, or a redirect off the series)'
+          ),
+          url: entry.url,
+          page: ctx.last,
+        });
+        stats.failed += 1;
+        return { year: undefined, failed: true };
+      }
+      return { year: page.startYear, failed: false };
     } catch (err) {
       // A block stops the source; any other failure costs this lookup only.
       if (failureTypeOf(err) === 'blocked') throw err;
