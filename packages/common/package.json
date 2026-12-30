@@ -12,7 +12,7 @@
   "license": "ISC",
   "dependencies": {
     "dotenv": "^16.3.1",
-    "mongoose": "^8.24.12",
+    "mongoose": "^8.24.15",
     "typescript": "^5.3.3"
   },
   "devDependencies": {
